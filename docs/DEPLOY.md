@@ -95,3 +95,81 @@ curl --fail http://127.0.0.1:8000/health
 ```
 
 Имена npm-пакета и Node.js runtime: `@earendil-works/pi-coding-agent`, Node.js 22.19+. Для Pi сохраняется каталог `/var/lib/agent-fedor/pi`; клонированные PR — в отдельном volume. Не помещайте `.env` или приватный ключ в образ.
+
+## Как развёрнуто сейчас (2026-11-26, факт)
+
+Развёрнуто на pve (2026-11-26) по варианту «LXC без Docker» (инфраструктурные правки — в
+репозитории `office-infrastructure`):
+
+| Что | Значение |
+|---|---|
+| Контейнер | unprivileged LXC **209** `agent-fedor`, `192.168.0.209/24`, gw `192.168.0.1`, 2 ядра / 2 ГБ / 16 ГБ, `nesting=1`, autostart |
+| Код | `/opt/agent-fedor` (распакован из `git archive` коммита `63df8c7`, не git-checkout) |
+| Python | `uv` в `/root/.local/bin`, привязанный CPython 3.12.16, `.venv` в `/opt/agent-fedor/.venv` |
+| Node | 24.22.3 в `/usr/local` (**не 22.19+**: на Node 22 npm-пакет pi 1.6.1 падает с `ERR_REQUIRE_ESM`, нужен Node ≥ 22.12/24) |
+| Pi | `npm i -g @earendil-works/pi-coding-agent@1.6.1`, бинарь `/usr/local/bin/pi` |
+| `just` | 1.38.0 в `/usr/local/bin` (в bookworm пакета нет) |
+| Окружение | `/etc/agent-fedor/env.conf` (0600) — **не** `.env`; systemd читает его через `EnvironmentFile` |
+| Приватный ключ App | ожидается в `/etc/agent-fedor/github-app.pem` (0600) |
+| Клоны PR | `/var/lib/agent-fedor/repos` |
+| Юниты | `agent-fedor.service` (uvicorn `127.0.0.1:8000`), `frpc-awg.service` |
+| Внешний вход | frpc → frps `109.172.8.100:7000` (kcp) → `43012` → Caddy vhost `fedor.demo.g-concordia.com` |
+| Проверка | `https://fedor.demo.g-concordia.com/health` → `{"status":"ok"}` |
+
+Сервис работает под `root` внутри LXC (контейнер однораздельный, это его единственная роль).
+
+### Что осталось вручную (владелец)
+
+1. Приватный ключ GitHub App `gcs-fedor` положить в LXC в `/etc/agent-fedor/github-app.pem`
+   (`chmod 600`). Ключ не копируется автоматически: его вводят на самом контейнере.
+2. В `/etc/agent-fedor/env.conf`: заменить `GITHUB_WEBHOOK_SECRET=CHANGE_ME` на секрет из GitHub App
+   и добавить ключ провайдера для Pi (например `ANTHROPIC_API_KEY=...`) либо авторизовать Pi через
+   `pi auth login`.
+3. В настройках GitHub App: webhook URL `https://fedor.demo.g-concordia.com/webhook`, события
+   `Pull requests`, `Issue comments`, `Pull request review comments`, `Pull request reviews`.
+4. `systemctl restart agent-fedor` после правки env.
+5. По желанию: завести в DNS `fedor.g-concordia.com` (CNAME → `web.g-concordia.com`) и добавить
+   второй vhost в Caddy — сейчас используется имя под wildcard `*.demo.g-concordia.com`.
+
+### Проверки после настройки
+
+```sh
+systemctl is-active agent-fedor frpc-awg
+curl -sS http://127.0.0.1:8000/health
+journalctl -u agent-fedor -n 50 --no-pager
+# контрольный прогон агента от имени сервиса:
+cd /opt/agent-fedor && pi -p "say hi" --mode text --no-session
+```
+
+На живом PR: добавить метку `Need review` → в логах `Handling label added`, затем `Agent completed`.
+
+### Исходящий трафик (важно)
+
+Офисный egress — российский IP, а **OpenRouter отвечает `403 Access denied by security policy`** на такие
+адреса. Поэтому сервис ходит в провайдера через VPN-сервер:
+
+- на `91.199.160.124` работает `connect-proxy.service` (`/usr/local/bin/connect-proxy.py`, HTTP CONNECT,
+  слушает только `127.0.0.1:8888`);
+- в LXC 209 — `fedor-proxy.service`: `ssh -N -L 127.0.0.1:8888:127.0.0.1:8888 root@91.199.160.124`
+  (ключ ограничен `permitopen`), сервису заданы `HTTPS_PROXY`/`HTTP_PROXY`, `git config http(s).proxy`;
+- модель Pi — `openrouter/~anthropic/claude-sonnet-latest` через враппер `/usr/local/bin/pi-review`
+  (`AGENT_COMMAND=/usr/local/bin/pi-review`).
+
+FRP для этого не подходит: он публикует порты офисной стороны на сервере (входящее направление),
+а тут нужен forward-туннель наружу.
+
+### Ключ GitHub App и настройка webhook
+
+Приватный ключ App кладётся в `/etc/agent-fedor/github-app.pem` вручную (не копируется автоматически).
+После этого URL и секрет webhook прописываются по API скриптом в репозитории:
+
+```sh
+cd /opt/agent-fedor
+set -a; . /etc/agent-fedor/env.conf; set +a
+WEBHOOK_URL=https://fedor.demo.g-concordia.com/webhook \
+  uv run --with pyjwt --with cryptography python scripts/setup-github-webhook.py
+```
+
+Скрипт печатает текущие и новые `url`/`content_type` (сам секрет не выводит) и список событий App —
+события `Pull requests`, `Issue comments`, `Pull request review comments`, `Pull request reviews`
+задаются в настройках App (API их менять не умеет).
