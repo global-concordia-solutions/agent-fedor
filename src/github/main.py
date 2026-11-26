@@ -7,7 +7,8 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Request
 
 from .config import settings
-from .reviewer import run_agent
+from .github_app import get_github_client, get_installation_id, get_installation_token
+from .reviewer import clone_pr, run_agent
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -27,14 +28,12 @@ Repository: {repo}
 Pull Request: #{pr}
 Trigger: {trigger}
 
-Clone directory (absolute): {clone_dir}
-After `just review` runs, the cloned code is available at {clone_dir}/<first-12-chars-of-head-sha>/. Use Pi's read, grep, and find tools to inspect files there. Never use shell commands to read files.
+The checked-out PR working copy is already available at {clone_path}. Use Pi's read, grep, and find tools to inspect files there. Never use shell commands to read files.
 
 Available commands:
 
   just comments {repo} {pr}                                            — show existing PR issue comments
   just review-comments {repo} {pr}                                     — show review threads (inline code comments) with status, paths, and comment IDs
-  just review {repo} {pr}                                              — clone the PR, run code review, return the result (does NOT post anything)
   just comment {repo} {pr} "<message>"                                 — post an issue comment on the PR
   just reply-comment {repo} {pr} <comment_id> "<message>"              — reply to a specific review thread (use comment IDs from `review-comments`)
   just submit-review {repo} {pr} <EVENT> '<json>'                      — submit a review with inline comments; EVENT is COMMENT or REQUEST_CHANGES
@@ -53,10 +52,11 @@ Rules:
 - Never use bash for file operations or run arbitrary shell commands. Use Pi's read, grep, and find tools to inspect source code. The ONLY allowed bash usage is `just` commands.
 
 Your task:
-1. Run `just comments {repo} {pr}` and `just review-comments {repo} {pr}` to read existing comments, review threads, and developer feedback.
-2. Decide what to do based on the trigger and context:
+1. Review the already-checked-out PR working copy at {clone_path}. Do not invoke another review agent.
+2. Run `just comments {repo} {pr}` and `just review-comments {repo} {pr}` to read existing comments, review threads, and developer feedback.
+3. Decide what to do based on the trigger and context:
    - If this is a new PR or new commits:
-     a. Run `just review {repo} {pr}` to get the code review.
+     a. Review the files at {clone_path} for correctness, security, and regressions.
      b. If there are issues, submit a review with inline comments:
         `just submit-review {repo} {pr} COMMENT '<json>'`
         or `just submit-review {repo} {pr} REQUEST_CHANGES '<json>'` for blocking issues.
@@ -67,21 +67,26 @@ Your task:
      b. Reply directly in the thread using `just reply-comment {repo} {pr} <comment_id> "<response>"`.
      c. If all concerns are addressed, approve with `just approve {repo} {pr} "All concerns resolved"`.
    - If this is a developer issue comment — read what they asked for and respond appropriately.
-3. Prefer inline review comments (`submit-review`) over issue comments (`comment`) for code-specific feedback.
-4. If the code is ready — run `just approve {repo} {pr} "<summary>"` immediately. This resolves all open threads.
-5. If there are real blocking issues — do NOT approve; your review comments are enough.
+4. Prefer inline review comments (`submit-review`) over issue comments (`comment`) for code-specific feedback.
+5. If the code is ready — run `just approve {repo} {pr} "<summary>"` immediately. This resolves all open threads.
+6. If there are real blocking issues — do NOT approve; your review comments are enough.
 """
 
 
 async def _handle_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
     try:
         logger.info("Handling %s for %s#%d", trigger, repo_full_name, pr_number)
-        clone_dir = settings.clone_dir.resolve()
+        installation_id = get_installation_id(repo_full_name)
+        token = get_installation_token(installation_id)
+        gh = get_github_client(installation_id, token)
+        repo = gh.get_repo(repo_full_name)
+        pr = repo.get_pull(pr_number)
+        clone_path = await clone_pr(repo.clone_url, pr.head.sha, token)
         prompt = AGENT_PROMPT.format(
             repo=repo_full_name,
             pr=pr_number,
             trigger=trigger,
-            clone_dir=clone_dir,
+            clone_path=clone_path.resolve(),
         )
         result = await run_agent(prompt, PROJECT_DIR)
         logger.info("Agent completed for %s#%d: %s", repo_full_name, pr_number, result[:300])

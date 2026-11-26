@@ -45,7 +45,6 @@ def get_installation_id(repo_full_name: str) -> int:
     return resp.json()["id"]
 
 
-def get_github_client(installation_id: int) -> Github:
-    token = get_installation_token(installation_id)
-    auth = Auth.Token(token)
+def get_github_client(installation_id: int, token: str | None = None) -> Github:
+    auth = Auth.Token(token or get_installation_token(installation_id))
     return Github(auth=auth)

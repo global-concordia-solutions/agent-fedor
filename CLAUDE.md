@@ -29,11 +29,11 @@ The app follows a simple webhook-to-review pipeline:
 
 2. **`src/github/github_app.py`** — GitHub App authentication. Generates RS256 JWTs from the app's private key, exchanges them for per-installation access tokens via GitHub API.
 
-3. **`src/github/reviewer.py`** — Clones the PR branch (authenticated via `x-access-token`) and runs the configured headless agent (`pi -p`) with a review prompt. Supports `dummy_mode` for testing without real reviews.
+3. **`src/github/reviewer.py`** — Clones the PR branch (authenticated via `x-access-token`) and runs the configured headless agent (`pi -p`) with a review prompt. The webhook handler prepares the clone before starting Pi. Supports `dummy_mode` for testing without real reviews.
 
 4. **`src/github/config.py`** — Dataclass-based settings loaded from environment variables. Singleton `settings` instance used throughout.
 
-**Flow:** GitHub webhook → signature check → background task → get installation token → clone repo → run Claude CLI → post review comment on PR.
+**Flow:** GitHub webhook → signature check → background task → get installation token → clone PR → run Pi → post review/comment on PR.
 
 ## Configuration
 

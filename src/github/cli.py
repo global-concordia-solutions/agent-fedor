@@ -1,12 +1,11 @@
 import argparse
-import asyncio
 import json
 import logging
+import os
 import sys
 
 from .github_app import get_github_client, get_installation_id, get_installation_token
 from .graphql import get_review_threads, resolve_all_threads
-from .reviewer import run_review
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -26,16 +25,24 @@ def cmd_comment(args: argparse.Namespace) -> None:
 
 
 def cmd_review(args: argparse.Namespace) -> None:
-    gh, installation_id = _get_client(args.repo)
+    if os.environ.get("AGENT_FEDOR_INNER") == "1":
+        raise RuntimeError("Nested `just review` is disabled inside the review agent")
+
+    gh, _ = _get_client(args.repo)
     repo = gh.get_repo(args.repo)
     pr = repo.get_pull(args.pr)
 
-    token = get_installation_token(installation_id)
-    clone_url = repo.clone_url
-    head_sha = pr.head.sha
+    print(f"PR #{pr.number}: {pr.title}")
+    print(f"Base: {pr.base.sha}  Head: {pr.head.sha}")
+    print("\nCommits:")
+    for commit in pr.get_commits():
+        message = commit.commit.message.splitlines()[0]
+        print(f"- {commit.sha[:12]} {message}")
 
-    review_text = asyncio.run(run_review(clone_url, head_sha, token))
-    print(review_text)
+    print("\nChanged files:")
+    for file in pr.get_files():
+        print(f"\n--- {file.filename} ({file.status}) ---")
+        print(file.patch or "[diff unavailable from GitHub API]")
 
 
 def cmd_comments(args: argparse.Namespace) -> None:
@@ -126,7 +133,7 @@ def main() -> None:
     p_comment.add_argument("pr", type=int, help="PR number")
     p_comment.add_argument("message", help="Comment text")
 
-    p_review = sub.add_parser("review", help="Run agent review on a PR")
+    p_review = sub.add_parser("review", help="Print a PR's commits and diff (no agent)")
     p_review.add_argument("repo", help="Repository full name (owner/repo)")
     p_review.add_argument("pr", type=int, help="PR number")
 
