@@ -22,7 +22,11 @@ async def run_review(clone_url: str, head_sha: str, token: str) -> str:
         "https://", f"https://x-access-token:{token}@"
     )
     await _clone_repo(authenticated_url, head_sha, repo_dir)
-    return await _run_claude(repo_dir)
+    prompt = (
+        "Review the checked-out repository for correctness, security, and regressions. "
+        "Return a concise review with actionable findings; do not modify files."
+    )
+    return await run_agent(prompt, repo_dir)
 
 
 async def _clone_repo(url: str, sha: str, dest: Path) -> None:
@@ -54,23 +58,33 @@ async def _clone_repo(url: str, sha: str, dest: Path) -> None:
         raise RuntimeError(f"git checkout {sha} failed: {stderr.decode()}")
 
 
-async def _run_claude(repo_dir: Path) -> str:
-    prompt = "Please run code review skill."
-
+async def run_agent(prompt: str, cwd: Path) -> str:
     proc = await asyncio.create_subprocess_exec(
-        settings.claude_command,
+        settings.agent_command,
         "-p",
         prompt,
-        "--output-format",
+        "--mode",
         "text",
-        cwd=str(repo_dir),
+        "--tools",
+        "read,grep,find,ls,bash",
+        "--no-session",
+        cwd=str(cwd),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
+    try:
+        stdout, stderr = await asyncio.wait_for(
+            proc.communicate(), timeout=settings.agent_timeout
+        )
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise RuntimeError(f"Agent timed out after {settings.agent_timeout} seconds")
 
+    if stderr:
+        logger.warning("Agent stderr: %s", stderr.decode(errors="replace"))
     if proc.returncode != 0:
-        logger.error("claude failed: %s", stderr.decode())
-        raise RuntimeError(f"Claude CLI failed: {stderr.decode()}")
+        logger.error("Agent failed with code %d", proc.returncode)
+        raise RuntimeError(f"Agent command failed with exit code {proc.returncode}")
 
-    return stdout.decode()
+    return stdout.decode(errors="replace")

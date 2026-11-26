@@ -16,7 +16,7 @@ install:
 comment repo pr message:
     uv run python -m src.github.cli comment {{repo}} {{pr}} "{{message}}"
 
-# Run Claude review on a PR: just review owner/repo 123
+# Run an agent review on a PR: just review owner/repo 123
 review repo pr:
     uv run python -m src.github.cli review {{repo}} {{pr}}
 

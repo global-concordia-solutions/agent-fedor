@@ -16,8 +16,13 @@ class Settings:
     github_webhook_secret: str = field(
         default_factory=lambda: os.environ.get("GITHUB_WEBHOOK_SECRET", "")
     )
-    claude_command: str = field(
-        default_factory=lambda: os.environ.get("CLAUDE_COMMAND", "claude")
+    agent_command: str = field(
+        default_factory=lambda: os.environ.get(
+            "CLAUDE_COMMAND", os.environ.get("AGENT_COMMAND", "pi")
+        )
+    )
+    agent_timeout: int = field(
+        default_factory=lambda: int(os.environ.get("AGENT_TIMEOUT", "600"))
     )
     clone_dir: Path = field(
         default_factory=lambda: Path(
@@ -31,7 +36,7 @@ class Settings:
         default_factory=lambda: int(os.environ.get("WEBHOOK_DELAY", "300"))
     )
     github_pr_label: str = field(
-        default_factory=lambda: os.environ.get("GITHUB_PR_LABEL", "fedor-review")
+        default_factory=lambda: os.environ.get("GITHUB_PR_LABEL", "Need review")
     )
 
     @property

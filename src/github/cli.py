@@ -126,7 +126,7 @@ def main() -> None:
     p_comment.add_argument("pr", type=int, help="PR number")
     p_comment.add_argument("message", help="Comment text")
 
-    p_review = sub.add_parser("review", help="Run Claude review on a PR")
+    p_review = sub.add_parser("review", help="Run agent review on a PR")
     p_review.add_argument("repo", help="Repository full name (owner/repo)")
     p_review.add_argument("pr", type=int, help="PR number")
 
