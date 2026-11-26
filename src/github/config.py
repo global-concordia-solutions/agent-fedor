@@ -36,7 +36,7 @@ class Settings:
         default_factory=lambda: int(os.environ.get("WEBHOOK_DELAY", "300"))
     )
     github_pr_label: str = field(
-        default_factory=lambda: os.environ.get("GITHUB_PR_LABEL", "Need review")
+        default_factory=lambda: os.environ.get("GITHUB_PR_LABEL", "need_review")
     )
 
     @property

@@ -45,4 +45,4 @@ Environment variables (see `.env.example`):
 - `AGENT_TIMEOUT` — agent timeout in seconds, defaults to `600`
 - `CLONE_DIR` — temp directory for cloned repos
 - `DUMMY_MODE` — set `true`/`1`/`yes` to skip real reviews (returns stub response)
-- `GITHUB_PR_LABEL` — defaults to `Need review`
+- `GITHUB_PR_LABEL` — defaults to `need_review`

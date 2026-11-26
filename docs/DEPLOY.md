@@ -27,7 +27,7 @@ install -d -o fedor -g fedor /var/lib/agent-fedor/repos /var/lib/agent-fedor/pi
 AGENT_COMMAND=pi
 AGENT_TIMEOUT=600
 CLONE_DIR=/var/lib/agent-fedor/repos
-GITHUB_PR_LABEL=Need review
+GITHUB_PR_LABEL=need_review
 PI_CODING_AGENT_DIR=/var/lib/agent-fedor/pi/agent
 ```
 
@@ -80,7 +80,7 @@ journalctl -u agent-fedor -f
 
 В настройках существующего GitHub App `gcs-fedor` (ID `2822626`) укажите webhook URL `https://<поддомен>/webhook`, выберите события `Pull requests`, `Issue comments`, `Pull request review comments` и `Pull request reviews`. Сгенерируйте webhook secret и настройте его в LXC вручную через `sshare`/принятый внутренний процесс управления секретами; приватный ключ App также берётся из существующей защищённой копии. После изменения `.env` перезапустите сервис и проверьте доставку webhook в GitHub.
 
-Триггер для запуска — добавление метки `Need review` к PR. События `opened` и `synchronize` запускают ревью только если метка уже назначена; добавление другой метки не запускает ревью. Имя метки можно переопределить через `GITHUB_PR_LABEL`.
+Триггер для запуска — добавление метки `need_review` к PR. События `opened` и `synchronize` запускают ревью только если метка уже назначена; добавление другой метки не запускает ревью. Имя метки можно переопределить через `GITHUB_PR_LABEL`.
 
 ## Альтернатива: Docker Compose
 
@@ -141,7 +141,7 @@ journalctl -u agent-fedor -n 50 --no-pager
 cd /opt/agent-fedor && pi -p "say hi" --mode text --no-session
 ```
 
-На живом PR: добавить метку `Need review` → в логах `Handling label added`, затем `Agent completed`.
+На живом PR: добавить метку `need_review` → в логах `Handling label added`, затем `Agent completed`.
 
 ### Исходящий трафик (важно)
 
