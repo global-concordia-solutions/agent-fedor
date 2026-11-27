@@ -17,9 +17,10 @@ uv run uvicorn src.github.main:app --host 0.0.0.0 --port 8000
 
 # Run with auto-reload during development
 uv run uvicorn src.github.main:app --reload
-```
 
-No test suite or linter is configured yet.
+# Run the unit tests (no network: OCR mapping, parsing, posting fallbacks)
+uv run --group dev pytest -q
+```
 
 ## Architecture
 
@@ -31,9 +32,11 @@ The app follows a simple webhook-to-review pipeline:
 
 3. **`src/github/reviewer.py`** — Clones the PR branch (authenticated via `x-access-token`) and runs the configured headless agent (`pi -p`) with a review prompt. The webhook handler prepares the clone before starting Pi. Supports `dummy_mode` for testing without real reviews.
 
-4. **`src/github/config.py`** — Dataclass-based settings loaded from environment variables. Singleton `settings` instance used throughout.
+4. **`src/github/reviewers/ocr.py`** — optional second backend: runs the `ocr` CLI (alibaba/open-code-review) on the same clone, parses its JSON report and posts one review with inline comments (never approves). Selected by the `need_review_ocr` label when `OCR_ENABLED=1`; `need_review` still goes to Pi. See `docs/DEPLOY.md` → «OCR-режим».
 
-**Flow:** GitHub webhook → signature check → background task → get installation token → clone PR → run Pi → post review/comment on PR.
+5. **`src/github/config.py`** — Dataclass-based settings loaded from environment variables. Singleton `settings` instance used throughout.
+
+**Flow:** GitHub webhook → signature check → background task → get installation token → clone PR → run Pi **or** OCR (by PR label) → post review/comment on PR.
 
 ## Configuration
 
@@ -46,3 +49,4 @@ Environment variables (see `.env.example`):
 - `CLONE_DIR` — temp directory for cloned repos
 - `DUMMY_MODE` — set `true`/`1`/`yes` to skip real reviews (returns stub response)
 - `GITHUB_PR_LABEL` — defaults to `need_review`
+- OCR backend (off unless `OCR_ENABLED=1`): `OCR_BIN`, `OCR_LABEL` (default `need_review_ocr`), `OCR_LLM_URL`, `OCR_LLM_MODEL`, `OCR_LLM_TOKEN`, `OCR_LLM_PROTOCOL`, `OCR_LLM_TIMEOUT`, `OCR_HTTPS_PROXY`, `OCR_REVIEW_TIMEOUT`, `OCR_CONCURRENCY`, `OCR_MAX_COMMENTS`, `OCR_LOG_DIR` — see `docs/DEPLOY.md`

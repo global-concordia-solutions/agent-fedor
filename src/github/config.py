@@ -39,6 +39,54 @@ class Settings:
         default_factory=lambda: os.environ.get("GITHUB_PR_LABEL", "need_review")
     )
 
+    # --- OCR backend (Open Code Review), see docs/DEPLOY.md «OCR-режим» ---
+    ocr_enabled: bool = field(
+        default_factory=lambda: os.environ.get("OCR_ENABLED", "").lower()
+        in ("1", "true", "yes")
+    )
+    ocr_bin: str = field(
+        default_factory=lambda: os.environ.get("OCR_BIN", "ocr")
+    )
+    ocr_label: str = field(
+        default_factory=lambda: os.environ.get("OCR_LABEL", "need_review_ocr")
+    )
+    ocr_llm_url: str = field(
+        default_factory=lambda: os.environ.get("OCR_LLM_URL", "")
+    )
+    ocr_llm_model: str = field(
+        default_factory=lambda: os.environ.get("OCR_LLM_MODEL", "")
+    )
+    # Reuses the provider key already present for Pi, so the secret is never
+    # duplicated across files/machines.
+    ocr_llm_token: str = field(
+        default_factory=lambda: os.environ.get("OCR_LLM_TOKEN", "")
+        or os.environ.get("OPENROUTER_API_KEY", "")
+    )
+    ocr_llm_protocol: str = field(
+        default_factory=lambda: os.environ.get("OCR_LLM_PROTOCOL", "")
+    )
+    ocr_llm_timeout: int = field(
+        default_factory=lambda: int(os.environ.get("OCR_LLM_TIMEOUT", "300"))
+    )
+    ocr_https_proxy: str = field(
+        default_factory=lambda: os.environ.get("OCR_HTTPS_PROXY", "")
+    )
+    ocr_timeout: int = field(
+        default_factory=lambda: int(os.environ.get("OCR_REVIEW_TIMEOUT", "1200"))
+    )
+    ocr_concurrency: int = field(
+        default_factory=lambda: int(os.environ.get("OCR_CONCURRENCY", "8"))
+    )
+    ocr_max_comments: int = field(
+        default_factory=lambda: int(os.environ.get("OCR_MAX_COMMENTS", "40"))
+    )
+    # Raw report + stderr per run, for provider post-mortems; unset = disabled.
+    ocr_log_dir: Path | None = field(
+        default_factory=lambda: (
+            Path(os.environ["OCR_LOG_DIR"]) if os.environ.get("OCR_LOG_DIR") else None
+        )
+    )
+
     @property
     def github_private_key(self) -> str:
         return self.github_private_key_path.read_text()

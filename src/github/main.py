@@ -9,6 +9,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from .config import settings
 from .github_app import get_github_client, get_installation_id, get_installation_token
 from .reviewer import clone_pr, run_agent
+from .reviewers import ocr as ocr_backend
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -73,15 +74,27 @@ Your task:
 """
 
 
-async def _handle_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
+async def _handle_pr(
+    repo_full_name: str, pr_number: int, trigger: str, backend: str = "pi"
+) -> None:
     try:
-        logger.info("Handling %s for %s#%d", trigger, repo_full_name, pr_number)
+        logger.info("Handling %s for %s#%d via %s", trigger, repo_full_name, pr_number, backend)
         installation_id = get_installation_id(repo_full_name)
         token = get_installation_token(installation_id)
         gh = get_github_client(installation_id, token)
         repo = gh.get_repo(repo_full_name)
         pr = repo.get_pull(pr_number)
         clone_path = await clone_pr(repo.clone_url, pr.head.sha, token)
+
+        if backend == "ocr":
+            # OCR reviews the diff itself; it never approves and never talks back.
+            # Pi is not involved: the PR is not handed to the agent prompt below.
+            stats = await ocr_backend.review_pr(
+                pr, clone_path, base_sha=pr.base.sha, head_sha=pr.head.sha
+            )
+            logger.info("OCR completed for %s#%d: %s", repo_full_name, pr_number, stats)
+            return
+
         prompt = AGENT_PROMPT.format(
             repo=repo_full_name,
             pr=pr_number,
@@ -97,19 +110,40 @@ async def _handle_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
 BOT_LOGIN = "gcs-fedor[bot]"
 
 
-def _has_required_label(labels: list[dict]) -> bool:
-    """Check if PR has the required label. If no label configured, allow all."""
-    if not settings.github_pr_label:
-        return True
-    return any(l["name"] == settings.github_pr_label for l in labels)
+def _known_labels() -> set[str]:
+    """Labels that route a PR to a review backend."""
+    labels = {settings.github_pr_label} if settings.github_pr_label else set()
+    if settings.ocr_enabled and settings.ocr_label:
+        labels.add(settings.ocr_label)
+    return labels
 
-# key: "owner/repo#123" → pending asyncio.Task
+
+def _resolve_backend(labels: list[dict]) -> str | None:
+    """Pick the review backend for a PR by its labels.
+
+    ``need_review`` keeps Pi (unchanged); ``need_review_ocr`` selects OCR when it
+    is enabled. No matching label → no review. If no Pi label is configured at
+    all, every labelled-by-default PR goes to Pi, as before.
+    """
+    names = {label.get("name") for label in labels}
+    if settings.ocr_enabled and settings.ocr_label and settings.ocr_label in names:
+        return "ocr"
+    if not settings.github_pr_label:
+        return "pi"
+    if settings.github_pr_label in names:
+        return "pi"
+    return None
+
+
+# key: "owner/repo#123:backend" → pending asyncio.Task
 _pending: dict[str, asyncio.Task] = {}
 
 
-def _schedule_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
+def _schedule_pr(
+    repo_full_name: str, pr_number: int, trigger: str, backend: str = "pi"
+) -> None:
     """Debounce: cancel previous timer for this PR, start a new one."""
-    key = f"{repo_full_name}#{pr_number}"
+    key = f"{repo_full_name}#{pr_number}:{backend}"
 
     old = _pending.pop(key, None)
     if old and not old.done():
@@ -121,7 +155,7 @@ def _schedule_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
         logger.info("Waiting %ds before handling %s (%s)", delay, key, trigger)
         await asyncio.sleep(delay)
         _pending.pop(key, None)
-        await _handle_pr(repo_full_name, pr_number, trigger)
+        await _handle_pr(repo_full_name, pr_number, trigger, backend)
 
     _pending[key] = asyncio.create_task(_delayed())
 
@@ -142,12 +176,18 @@ async def webhook(
         repo = data["repository"]
         pr = data["pull_request"]
 
-        if action == "labeled" and data.get("label", {}).get("name") != settings.github_pr_label:
-            logger.info("Ignored label %r; waiting for %r", data.get("label", {}).get("name"), settings.github_pr_label)
-            return {"status": "ignored", "reason": "different label added"}
+        known = _known_labels()
+        if action == "labeled":
+            added = data.get("label", {}).get("name")
+            if added not in known:
+                logger.info("Ignored label %r; waiting for %s", added, sorted(known))
+                return {"status": "ignored", "reason": "different label added"}
 
-        if not _has_required_label(pr.get("labels", [])):
-            logger.info("Ignored PR #%d: missing required label %r", pr["number"], settings.github_pr_label)
+        backend = _resolve_backend(pr.get("labels", []))
+        if backend is None:
+            logger.info(
+                "Ignored PR #%d: no review label among %s", pr["number"], sorted(known)
+            )
             return {"status": "ignored", "reason": "missing required label"}
 
         if action == "opened":
@@ -157,8 +197,8 @@ async def webhook(
         else:
             trigger = "label added"
 
-        _schedule_pr(repo["full_name"], pr["number"], trigger)
-        return {"status": "ok", "pr": pr["number"]}
+        _schedule_pr(repo["full_name"], pr["number"], trigger, backend)
+        return {"status": "ok", "pr": pr["number"], "backend": backend}
 
     if x_github_event == "pull_request_review_comment" and action == "created":
         sender = data["comment"]["user"]["login"]
@@ -166,13 +206,14 @@ async def webhook(
             logger.info("Ignored own review comment on PR")
             return {"status": "ignored", "reason": "own review comment"}
 
-        if not _has_required_label(data["pull_request"].get("labels", [])):
-            logger.info("Ignored review comment: PR missing required label %r", settings.github_pr_label)
-            return {"status": "ignored", "reason": "missing required label"}
+        backend = _resolve_backend(data["pull_request"].get("labels", []))
+        if backend != "pi":
+            logger.info("Ignored review comment: PR has no Pi review label")
+            return {"status": "ignored", "reason": "no Pi review label"}
 
         repo = data["repository"]
         pr_number = data["pull_request"]["number"]
-        _schedule_pr(repo["full_name"], pr_number, f"review comment from @{sender}")
+        _schedule_pr(repo["full_name"], pr_number, f"review comment from @{sender}", backend)
         return {"status": "ok", "pr": pr_number}
 
     if x_github_event == "pull_request_review" and action == "submitted":
@@ -188,13 +229,14 @@ async def webhook(
             logger.info("Ignored review with state %r from @%s", state, sender)
             return {"status": "ignored", "reason": f"review state: {state}"}
 
-        if not _has_required_label(data["pull_request"].get("labels", [])):
-            logger.info("Ignored review: PR missing required label %r", settings.github_pr_label)
-            return {"status": "ignored", "reason": "missing required label"}
+        backend = _resolve_backend(data["pull_request"].get("labels", []))
+        if backend != "pi":
+            logger.info("Ignored review: PR has no Pi review label")
+            return {"status": "ignored", "reason": "no Pi review label"}
 
         repo = data["repository"]
         pr_number = data["pull_request"]["number"]
-        _schedule_pr(repo["full_name"], pr_number, f"review (comment) from @{sender}")
+        _schedule_pr(repo["full_name"], pr_number, f"review (comment) from @{sender}", backend)
         return {"status": "ok", "pr": pr_number}
 
     if x_github_event == "issue_comment" and action == "created":
@@ -210,12 +252,13 @@ async def webhook(
             logger.info("Ignored own comment on #%d", issue["number"])
             return {"status": "ignored", "reason": "own comment"}
 
-        if not _has_required_label(issue.get("labels", [])):
-            logger.info("Ignored issue comment: PR #%d missing required label %r", issue["number"], settings.github_pr_label)
-            return {"status": "ignored", "reason": "missing required label"}
+        backend = _resolve_backend(issue.get("labels", []))
+        if backend != "pi":
+            logger.info("Ignored issue comment: PR #%d has no Pi review label", issue["number"])
+            return {"status": "ignored", "reason": "no Pi review label"}
 
         repo = data["repository"]
-        _schedule_pr(repo["full_name"], issue["number"], f"comment from @{sender}")
+        _schedule_pr(repo["full_name"], issue["number"], f"comment from @{sender}", backend)
         return {"status": "ok", "pr": issue["number"]}
 
     logger.info("Ignored event: %s/%s", x_github_event, action)
