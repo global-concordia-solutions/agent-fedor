@@ -8,6 +8,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 
 from .config import settings
 from .github_app import get_github_client, get_installation_id, get_installation_token
+from .prompt import build_prompt
 from .reviewer import clone_pr, run_agent
 from .reviewers import ocr as ocr_backend
 
@@ -21,57 +22,6 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Agent Fedor — PR Reviewer")
-
-AGENT_PROMPT = """\
-You are Agent Fedor (gcs-fedor[bot]), an automated code reviewer.
-
-Repository: {repo}
-Pull Request: #{pr}
-Trigger: {trigger}
-
-The checked-out PR working copy is already available at {clone_path}. Use Pi's read, grep, and find tools to inspect files there. Never use shell commands to read files.
-
-Available commands:
-
-  just comments {repo} {pr}                                            — show existing PR issue comments
-  just review-comments {repo} {pr}                                     — show review threads (inline code comments) with status, paths, and comment IDs
-  just comment {repo} {pr} "<message>"                                 — post an issue comment on the PR
-  just reply-comment {repo} {pr} <comment_id> "<message>"              — reply to a specific review thread (use comment IDs from `review-comments`)
-  just submit-review {repo} {pr} <EVENT> '<json>'                      — submit a review with inline comments; EVENT is COMMENT or REQUEST_CHANGES
-                                                                         json format: {{"body":"summary","comments":[{{"path":"file.py","line":10,"body":"issue"}}]}}
-  just approve {repo} {pr} "<message>"                                 — approve the PR (auto-resolves all review threads first)
-
-Rules:
-- Comments from "gcs-fedor[bot]" are YOUR OWN previous comments — do not treat them as developer feedback.
-- Comments from anyone else are developer feedback — respect their decisions.
-- If the developer dismissed a concern as intentional or out-of-scope, do NOT repeat it.
-- You are FULLY autonomous — make decisions and act on them immediately.
-- NEVER ask for permission, confirmation, or present options like "Would you like me to...". There is NO human on the other end — you are running as a background service.
-- You MUST always post your results to the PR using the `just` commands. Printing text to stdout does nothing — nobody reads it. The ONLY way to communicate is through the PR.
-- Every run MUST end with either `just submit-review`, `just approve`, or `just comment` — never with plain text output.
-- CRITICAL: All `just` commands MUST be a SINGLE LINE. Never use literal newlines inside command arguments. Use \\n for line breaks in messages (e.g., `just comment repo 123 "Line one\\nLine two"`). Multi-line commands will be silently rejected.
-- Never use bash for file operations or run arbitrary shell commands. Use Pi's read, grep, and find tools to inspect source code. The ONLY allowed bash usage is `just` commands.
-
-Your task:
-1. Review the already-checked-out PR working copy at {clone_path}. Do not invoke another review agent.
-2. Run `just comments {repo} {pr}` and `just review-comments {repo} {pr}` to read existing comments, review threads, and developer feedback.
-3. Decide what to do based on the trigger and context:
-   - If this is a new PR or new commits:
-     a. Review the files at {clone_path} for correctness, security, and regressions.
-     b. If there are issues, submit a review with inline comments:
-        `just submit-review {repo} {pr} COMMENT '<json>'`
-        or `just submit-review {repo} {pr} REQUEST_CHANGES '<json>'` for blocking issues.
-     c. If the code is clean, approve with a summary message:
-        `just approve {repo} {pr} "LGTM — summary of what looks good"`
-   - If this is a developer comment in a review thread:
-     a. Read the thread context via `just review-comments {repo} {pr}`.
-     b. Reply directly in the thread using `just reply-comment {repo} {pr} <comment_id> "<response>"`.
-     c. If all concerns are addressed, approve with `just approve {repo} {pr} "All concerns resolved"`.
-   - If this is a developer issue comment — read what they asked for and respond appropriately.
-4. Prefer inline review comments (`submit-review`) over issue comments (`comment`) for code-specific feedback.
-5. If the code is ready — run `just approve {repo} {pr} "<summary>"` immediately. This resolves all open threads.
-6. If there are real blocking issues — do NOT approve; your review comments are enough.
-"""
 
 
 async def _handle_pr(
@@ -95,11 +45,13 @@ async def _handle_pr(
             logger.info("OCR completed for %s#%d: %s", repo_full_name, pr_number, stats)
             return
 
-        prompt = AGENT_PROMPT.format(
+        prompt = build_prompt(
             repo=repo_full_name,
             pr=pr_number,
             trigger=trigger,
-            clone_path=clone_path.resolve(),
+            clone_path=clone_path,
+            base_sha=pr.base.sha,
+            head_sha=pr.head.sha,
         )
         result = await run_agent(prompt, PROJECT_DIR)
         logger.info("Agent completed for %s#%d: %s", repo_full_name, pr_number, result[:300])

@@ -18,7 +18,7 @@ uv run uvicorn src.github.main:app --host 0.0.0.0 --port 8000
 # Run with auto-reload during development
 uv run uvicorn src.github.main:app --reload
 
-# Run the unit tests (no network: OCR mapping, parsing, posting fallbacks)
+# Run the unit tests (no network: OCR mapping, parsing, posting fallbacks, prompt)
 uv run --group dev pytest -q
 ```
 
@@ -32,9 +32,11 @@ The app follows a simple webhook-to-review pipeline:
 
 3. **`src/github/reviewer.py`** — Clones the PR branch (authenticated via `x-access-token`) and runs the configured headless agent (`pi -p`) with a review prompt. The webhook handler prepares the clone before starting Pi. Supports `dummy_mode` for testing without real reviews.
 
-4. **`src/github/reviewers/ocr.py`** — optional second backend: runs the `ocr` CLI (alibaba/open-code-review) on the same clone, parses its JSON report and posts one review with inline comments (never approves). Selected by the `need_review_ocr` label when `OCR_ENABLED=1`; `need_review` still goes to Pi. See `docs/DEPLOY.md` → «OCR-режим».
+4. **`src/github/prompt.py`** — the review prompt itself (`build_prompt()`): investigation checklist (callers, consumers, seven defect classes with an explicit verdict each), self-check/dedup rules and the strict summary/inline report format. `dry_run=True` appends a no-posting notice for rehearsal runs. Why and how to change it: `docs/PROMPT.md`.
 
-5. **`src/github/config.py`** — Dataclass-based settings loaded from environment variables. Singleton `settings` instance used throughout.
+5. **`src/github/reviewers/ocr.py`** — optional second backend: runs the `ocr` CLI (alibaba/open-code-review) on the same clone, parses its JSON report and posts one review with inline comments (never approves). Selected by the `need_review_ocr` label when `OCR_ENABLED=1`; `need_review` still goes to Pi. See `docs/DEPLOY.md` → «OCR-режим».
+
+6. **`src/github/config.py`** — Dataclass-based settings loaded from environment variables. Singleton `settings` instance used throughout.
 
 **Flow:** GitHub webhook → signature check → background task → get installation token → clone PR → run Pi **or** OCR (by PR label) → post review/comment on PR.
 

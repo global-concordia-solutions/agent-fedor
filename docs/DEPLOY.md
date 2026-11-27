@@ -187,6 +187,12 @@ WEBHOOK_URL=https://fedor.demo.g-concordia.com/webhook \
 побеждает `need_review_ocr` (явный признак «прогнать OCR»); после снятия метки PR
 снова обслуживается Pi.
 
+**Текущий режим (с 2026-11-27): OCR выключен** — `OCR_ENABLED=false` в
+`/etc/agent-fedor/env.conf`, метка `need_review_ocr` игнорируется, все PR идут в Pi.
+Код бэкенда и метка сохранены как запасной путь; включается строкой `OCR_ENABLED=1`
+(см. «OCR-режим» ниже). Промпт Pi — `src/github/prompt.py`, разбор и сухой прогон —
+`docs/PROMPT.md`.
+
 ### Как это работает
 
 1. Webhook (тот же App, тот же `/webhook`) видит `opened`/`synchronize`/`labeled`
