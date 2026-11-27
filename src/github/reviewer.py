@@ -10,6 +10,10 @@ from .config import settings
 
 logger = logging.getLogger(__name__)
 
+# `write` is required: the review is posted from a JSON file (task 031), never
+# squeezed into a command argument.
+AGENT_TOOLS = "read,grep,find,ls,write,bash"
+
 
 async def clone_pr(clone_url: str, head_sha: str, token: str) -> Path:
     settings.clone_dir.mkdir(parents=True, exist_ok=True)
@@ -67,7 +71,7 @@ async def run_agent(prompt: str, cwd: Path) -> str:
         "--mode",
         "text",
         "--tools",
-        "read,grep,find,ls,bash",
+        AGENT_TOOLS,
         "--no-session",
         cwd=str(cwd),
         env=env,

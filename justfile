@@ -16,6 +16,10 @@ install:
 comment repo pr message:
     uv run python -m src.github.cli comment {{repo}} {{pr}} "{{message}}"
 
+# Post a comment from a file (real line breaks, no shell escaping): just comment-file owner/repo 123 path
+comment-file repo pr path:
+    uv run python -m src.github.cli comment-file {{repo}} {{pr}} {{path}}
+
 # Print a PR's commit list and diff for inspection: just review owner/repo 123
 review repo pr:
     uv run python -m src.github.cli review {{repo}} {{pr}}
@@ -28,7 +32,7 @@ comments repo pr:
 approve repo pr message="":
     uv run python -m src.github.cli approve {{repo}} {{pr}} "{{message}}"
 
-# Reply to a review comment: just reply-comment owner/repo 123 456 "message"
+# Reply to a review comment: just reply-comment owner/repo 123 456 "message" (use comment IDs from review-comments)
 reply-comment repo pr comment_id message:
     uv run python -m src.github.cli reply-comment {{repo}} {{pr}} {{comment_id}} "{{message}}"
 
@@ -36,6 +40,10 @@ reply-comment repo pr comment_id message:
 review-comments repo pr:
     uv run python -m src.github.cli review-comments {{repo}} {{pr}}
 
-# Submit a review with inline comments: just submit-review owner/repo 123 COMMENT '{"body":"...","comments":[...]}'
+# Submit a review from a JSON file (preferred): just submit-review-file owner/repo 123 COMMENT path
+submit-review-file repo pr event path force="":
+    uv run python -m src.github.cli submit-review-file {{repo}} {{pr}} {{event}} {{path}} {{force}}
+
+# Submit a review with inline comments, JSON as a single-line argument: just submit-review owner/repo 123 COMMENT '{"body":"...","comments":[...]}'
 submit-review repo pr event review_json:
     uv run python -m src.github.cli submit-review {{repo}} {{pr}} {{event}} '{{review_json}}'

@@ -66,23 +66,37 @@ def test_prompt_requires_verdict_per_class_and_verification() -> None:
 
 
 def test_prompt_defines_report_template() -> None:
-    prompt = _flat(_prompt())
+    prompt = _prompt()
     for needle in (
-        "**Verdict:** BLOCK / COMMENT / LGTM",
-        "**Blockers** (REQUEST_CHANGES)",
-        "**Notes**",
-        "**Checked:** packaging, processes/ports, concurrency, security, errors",
-        "**Liked:**",
+        "## Verdict",
+        "## Blockers",
+        "## Notes",
+        "## Checked",
+        "## Liked",
     ):
-        assert needle in prompt, needle
+        assert f"\n{needle}\n" in prompt, needle
+    flat = _flat(prompt)
+    # Checked is a bullet list, one defect class per line
+    assert "- build & packaging:" in prompt
+    assert "- concurrency: found:" in prompt
+    assert "- tests: no test covers the new branch" in prompt
+    # Russian discussion keeps the same sections with Russian headings
+    assert "## Вердикт" in prompt
+    assert "## Блокеры" in prompt
+    assert "## Проверено" in prompt
+    assert 'never "checked: a, b, c"' in flat
+    assert 'never "~545"' in flat
 
 
 def test_prompt_defines_inline_comment_rules() -> None:
     flat = _flat(_prompt())
-    assert "`blocker` / `major` / `minor`" in flat
-    assert "what is wrong → why it matters → the minimal fix" in flat
+    assert "`[blocker]` / `[major]` / `[minor]`" in flat
+    assert "what is" in flat and "wrong → why it matters → the minimal fix" in flat
+    assert "at most 6 lines" in flat
     assert 'never write "overall this looks fine"' in flat
+    assert "Headings follow the discussion language" in flat
     assert "language of the PR discussion" in flat
+    assert "identifiers and paths" in flat
 
 
 def test_prompt_keeps_existing_rules() -> None:
@@ -90,8 +104,33 @@ def test_prompt_keeps_existing_rules() -> None:
     assert "gcs-fedor[bot]" in prompt
     assert "You are FULLY autonomous" in prompt
     assert "SINGLE LINE" in prompt
-    assert "just submit-review acme/widgets 712" in prompt
+    assert "just submit-review-file acme/widgets 712" in prompt
     assert "just approve acme/widgets 712" in prompt
+    # the single-line rule is scoped to string arguments only
+    assert "a `just` command that takes a string argument MUST be a SINGLE LINE" in _flat(prompt)
+
+
+# --- review is posted from a file (no \n escaping) ------------------------
+
+
+def test_prompt_posts_the_review_from_a_file() -> None:
+    prompt = _prompt()
+    assert "HOW TO WRITE THE REVIEW" in prompt
+    assert "write` → " in prompt
+    assert "{clone_path}/.fedor/review.json".replace("{clone_path}", DEFAULTS["clone_path"]) in prompt
+    flat = _flat(prompt)
+    assert "Never pass a review body as a command argument" in flat
+    assert 'just submit-review-file acme/widgets 712 COMMENT' in flat
+    assert 'just comment-file' in flat
+
+
+def test_prompt_forbids_literal_escapes() -> None:
+    prompt = _prompt()
+    assert "Do NOT write" in prompt
+    assert "literal `\\n` or `\\t`" in prompt
+    assert "### Notes (file-level)" in prompt
+    # the JSON example is still a JSON object after rendering
+    assert '"comments": [{"path": "src/app.py", "line": 42' in prompt
 
 
 # --- rendering ------------------------------------------------------------
@@ -115,11 +154,12 @@ def test_clone_path_is_absolute() -> None:
 
 
 def test_summary_template_placeholder_survives_formatting() -> None:
-    # The submit-review JSON example is doubled-braced in the template; after
-    # rendering it must be valid single-braced JSON example.
+    # The review-file JSON example is doubled-braced in the template; after
+    # rendering it must be a single-braced JSON example.
     prompt = _prompt()
-    assert PROMPT_TEMPLATE.count("{{") == 2
-    assert '"comments":[{"path":"file.py","line":10,"body":"issue"}]' in prompt
+    assert "{{" not in prompt
+    assert '{"body": "the summary as markdown, with real line breaks",' in prompt
+    assert '"comments": [{"path": "src/app.py", "line": 42, "side": "RIGHT"' in prompt
 
 
 # --- dry run --------------------------------------------------------------

@@ -4,6 +4,8 @@ import logging
 import os
 import sys
 
+from . import post
+from .config import settings
 from .github_app import get_github_client, get_installation_id, get_installation_token
 from .graphql import get_review_threads, resolve_all_threads
 
@@ -20,8 +22,14 @@ def cmd_comment(args: argparse.Namespace) -> None:
     gh, _ = _get_client(args.repo)
     repo = gh.get_repo(args.repo)
     pr = repo.get_pull(args.pr)
-    pr.create_issue_comment(args.message)
-    logger.info("Commented on %s#%d", args.repo, args.pr)
+    post.post_comment(pr, args.message)
+
+
+def cmd_comment_file(args: argparse.Namespace) -> None:
+    gh, _ = _get_client(args.repo)
+    repo = gh.get_repo(args.repo)
+    pr = repo.get_pull(args.pr)
+    post.post_comment(pr, post.load_text_file(args.path))
 
 
 def cmd_review(args: argparse.Namespace) -> None:
@@ -56,31 +64,30 @@ def cmd_comments(args: argparse.Namespace) -> None:
 
 
 def cmd_approve(args: argparse.Namespace) -> None:
-    _, installation_id = _get_client(args.repo)
+    gh, installation_id = _get_client(args.repo)
+    pr = gh.get_repo(args.repo).get_pull(args.pr)
+
+    # Check before resolving threads: a duplicate approval must have no side effects.
+    if not _force(args):
+        skip = post.already_reviewed(pr, pr.head.sha, states=post.APPROVED_STATES)
+        if skip:
+            logger.info(skip)
+            return
+
     token = get_installation_token(installation_id)
     owner, repo_name = args.repo.split("/")
-
     resolved = resolve_all_threads(token, owner, repo_name, args.pr)
     if resolved:
         logger.info("Resolved %d threads before approving", resolved)
 
-    gh = get_github_client(installation_id)
-    repo = gh.get_repo(args.repo)
-    pr = repo.get_pull(args.pr)
-
-    kwargs = {"event": "APPROVE"}
-    if args.message:
-        kwargs["body"] = args.message
-    pr.create_review(**kwargs)
-    logger.info("Approved %s#%d", args.repo, args.pr)
+    post.approve(pr, args.message, force=True)
 
 
 def cmd_reply_comment(args: argparse.Namespace) -> None:
     gh, _ = _get_client(args.repo)
     repo = gh.get_repo(args.repo)
     pr = repo.get_pull(args.pr)
-    pr.create_review_comment_reply(args.comment_id, args.message)
-    logger.info("Replied to comment %d on %s#%d", args.comment_id, args.repo, args.pr)
+    post.reply_comment(pr, args.comment_id, args.message)
 
 
 def cmd_review_comments(args: argparse.Namespace) -> None:
@@ -106,22 +113,33 @@ def cmd_review_comments(args: argparse.Namespace) -> None:
         print()
 
 
+def _force(args: argparse.Namespace) -> bool:
+    """Skip the same-commit guard when the flag is set or the guard is off."""
+    return bool(getattr(args, "force", False)) or not settings.review_skip_same_sha
+
+
+def _submit(pr, event: str, review: dict, force: bool) -> None:
+    stats = post.submit_review(pr, event, review, force=force)
+    if "skipped" not in stats:
+        logger.info(
+            "Review posted: %d inline, %d demoted to summary, %d rejected",
+            stats["inline"], stats["demoted"], stats["rejected"],
+        )
+
+
 def cmd_submit_review(args: argparse.Namespace) -> None:
     gh, _ = _get_client(args.repo)
     repo = gh.get_repo(args.repo)
     pr = repo.get_pull(args.pr)
+    _submit(pr, args.event, json.loads(args.review_json), _force(args))
 
-    review_data = json.loads(args.review_json)
-    body = review_data.get("body", "")
-    comments = review_data.get("comments", [])
 
-    kwargs = {"event": args.event}
-    if body:
-        kwargs["body"] = body
-    if comments:
-        kwargs["comments"] = comments
-    pr.create_review(**kwargs)
-    logger.info("Submitted %s review on %s#%d", args.event, args.repo, args.pr)
+def cmd_submit_review_file(args: argparse.Namespace) -> None:
+    review = post.load_review_file(args.path)
+    gh, _ = _get_client(args.repo)
+    repo = gh.get_repo(args.repo)
+    pr = repo.get_pull(args.pr)
+    _submit(pr, args.event, review, _force(args))
 
 
 def main() -> None:
@@ -145,6 +163,7 @@ def main() -> None:
     p_approve.add_argument("repo", help="Repository full name (owner/repo)")
     p_approve.add_argument("pr", type=int, help="PR number")
     p_approve.add_argument("message", nargs="?", default="", help="Optional approval message")
+    p_approve.add_argument("--force", action="store_true", help="Approve even if this commit is already approved")
 
     p_reply = sub.add_parser("reply-comment", help="Reply to a review comment")
     p_reply.add_argument("repo", help="Repository full name (owner/repo)")
@@ -161,6 +180,19 @@ def main() -> None:
     p_submit.add_argument("pr", type=int, help="PR number")
     p_submit.add_argument("event", choices=["COMMENT", "REQUEST_CHANGES"], help="Review event type")
     p_submit.add_argument("review_json", help='JSON: {"body": "...", "comments": [{"path": "...", "line": N, "body": "..."}]}')
+    p_submit.add_argument("--force", action="store_true", help="Post even if the bot already reviewed this commit")
+
+    p_submit_file = sub.add_parser("submit-review-file", help="Submit a review from a JSON file")
+    p_submit_file.add_argument("repo", help="Repository full name (owner/repo)")
+    p_submit_file.add_argument("pr", type=int, help="PR number")
+    p_submit_file.add_argument("event", choices=["COMMENT", "REQUEST_CHANGES"], help="Review event type")
+    p_submit_file.add_argument("path", help="Path to a JSON file with body and comments")
+    p_submit_file.add_argument("--force", action="store_true", help="Post even if the bot already reviewed this commit")
+
+    p_comment_file = sub.add_parser("comment-file", help="Post a comment read from a file")
+    p_comment_file.add_argument("repo", help="Repository full name (owner/repo)")
+    p_comment_file.add_argument("pr", type=int, help="PR number")
+    p_comment_file.add_argument("path", help="Path to a text file with the comment body")
 
     args = parser.parse_args()
     commands = {
@@ -171,6 +203,8 @@ def main() -> None:
         "reply-comment": cmd_reply_comment,
         "review-comments": cmd_review_comments,
         "submit-review": cmd_submit_review,
+        "submit-review-file": cmd_submit_review_file,
+        "comment-file": cmd_comment_file,
     }
     try:
         commands[args.command](args)

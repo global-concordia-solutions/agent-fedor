@@ -38,6 +38,16 @@ class Settings:
     github_pr_label: str = field(
         default_factory=lambda: os.environ.get("GITHUB_PR_LABEL", "need_review")
     )
+    # The account whose comments are ours: own reviews do not count as feedback
+    # and are used to detect "already reviewed this commit" (task 031).
+    bot_login: str = field(
+        default_factory=lambda: os.environ.get("BOT_LOGIN", "gcs-fedor[bot]")
+    )
+    # Do not post a second review on a commit the bot has already reviewed.
+    review_skip_same_sha: bool = field(
+        default_factory=lambda: os.environ.get("REVIEW_SKIP_SAME_SHA", "1").lower()
+        in ("1", "true", "yes")
+    )
 
     # --- OCR backend (Open Code Review), see docs/DEPLOY.md «OCR-режим» ---
     ocr_enabled: bool = field(

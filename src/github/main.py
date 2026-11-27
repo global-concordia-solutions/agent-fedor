@@ -8,6 +8,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 
 from .config import settings
 from .github_app import get_github_client, get_installation_id, get_installation_token
+from . import post
 from .prompt import build_prompt
 from .reviewer import clone_pr, run_agent
 from .reviewers import ocr as ocr_backend
@@ -23,6 +24,10 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Agent Fedor — PR Reviewer")
 
+# Triggers that ask for a fresh review of the current commit. A developer comment
+# or review on the same commit must still reach the agent (it replies in-thread).
+REVIEW_TRIGGERS = ("new PR", "new commits pushed", "label added")
+
 
 async def _handle_pr(
     repo_full_name: str, pr_number: int, trigger: str, backend: str = "pi"
@@ -34,6 +39,14 @@ async def _handle_pr(
         gh = get_github_client(installation_id, token)
         repo = gh.get_repo(repo_full_name)
         pr = repo.get_pull(pr_number)
+
+        if backend == "pi" and trigger in REVIEW_TRIGGERS and settings.review_skip_same_sha:
+            skip = post.already_reviewed(pr, pr.head.sha)
+            if skip:
+                # Same commit already reviewed: do not clone, do not spend a run.
+                logger.info("%s for %s#%d — %s", skip, repo_full_name, pr_number, trigger)
+                return
+
         clone_path = await clone_pr(repo.clone_url, pr.head.sha, token)
 
         if backend == "ocr":
@@ -59,7 +72,7 @@ async def _handle_pr(
         logger.exception("Review failed for %s#%d", repo_full_name, pr_number)
 
 
-BOT_LOGIN = "gcs-fedor[bot]"
+BOT_LOGIN = settings.bot_login
 
 
 def _known_labels() -> set[str]:
