@@ -48,6 +48,13 @@ class Settings:
         default_factory=lambda: os.environ.get("REVIEW_SKIP_SAME_SHA", "1").lower()
         in ("1", "true", "yes")
     )
+    # Drop the trigger label (``need_review``) once a review has been posted, so the
+    # label means "waiting for review" instead of "reviewed long ago". A later push
+    # does not re-review by itself: the label has to be added again.
+    review_remove_label: bool = field(
+        default_factory=lambda: os.environ.get("REVIEW_REMOVE_LABEL", "1").lower()
+        in ("1", "true", "yes")
+    )
 
     # --- OCR backend (Open Code Review), see docs/DEPLOY.md «OCR-режим» ---
     ocr_enabled: bool = field(

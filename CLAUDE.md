@@ -55,5 +55,6 @@ Environment variables (see `.env.example`):
 - `DUMMY_MODE` — set `true`/`1`/`yes` to skip real reviews (returns stub response)
 - `GITHUB_PR_LABEL` — defaults to `need_review`
 - `REVIEW_SKIP_SAME_SHA` — on by default: do not post a second review on an already reviewed head SHA
+- `REVIEW_REMOVE_LABEL` — on by default: the trigger label (`need_review`) is taken off the PR after a posted review, so it means "waiting for review". Consequence: a later push does not re-review until the label is added again
 - `BOT_LOGIN` — the bot account whose reviews count as our own, defaults to `gcs-fedor[bot]`
 - OCR backend (off unless `OCR_ENABLED=1`): `OCR_BIN`, `OCR_LABEL` (default `need_review_ocr`), `OCR_LLM_URL`, `OCR_LLM_MODEL`, `OCR_LLM_TOKEN`, `OCR_LLM_PROTOCOL`, `OCR_LLM_TIMEOUT`, `OCR_HTTPS_PROXY`, `OCR_REVIEW_TIMEOUT`, `OCR_CONCURRENCY`, `OCR_MAX_COMMENTS`, `OCR_LOG_DIR` — see `docs/DEPLOY.md`

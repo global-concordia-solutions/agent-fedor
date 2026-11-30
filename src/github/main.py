@@ -68,8 +68,34 @@ async def _handle_pr(
         )
         result = await run_agent(prompt, PROJECT_DIR)
         logger.info("Agent completed for %s#%d: %s", repo_full_name, pr_number, result[:300])
+        _release_trigger_label(pr, backend)
     except Exception:
         logger.exception("Review failed for %s#%d", repo_full_name, pr_number)
+
+
+def _release_trigger_label(pr, backend: str) -> None:
+    """Drop the label that asked for this review once the review is posted.
+
+    The label is the request: leaving it on the PR would make a reviewed PR look
+    like it is still waiting. Removal is best-effort — a failed label update must
+    not turn a good review into a failure.
+    """
+    if not settings.review_remove_label:
+        return
+    label = settings.ocr_label if backend == "ocr" else settings.github_pr_label
+    if not label:
+        return
+    try:
+        if label in {item.name for item in pr.get_labels()}:
+            pr.remove_from_labels(label)
+            logger.info(
+                "Removed label %r from PR #%s", label, getattr(pr, "number", "?")
+            )
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "Could not remove label %r from PR #%s", label, getattr(pr, "number", "?"),
+            exc_info=True,
+        )
 
 
 BOT_LOGIN = settings.bot_login
