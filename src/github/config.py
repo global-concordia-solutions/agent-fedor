@@ -55,6 +55,11 @@ class Settings:
         default_factory=lambda: os.environ.get("REVIEW_REMOVE_LABEL", "1").lower()
         in ("1", "true", "yes")
     )
+    # Label put on a PR whose review could not be completed (task 032). It never
+    # triggers a review itself; removing it and re-adding the trigger label does.
+    review_failed_label: str = field(
+        default_factory=lambda: os.environ.get("REVIEW_FAILED_LABEL", "review_failed")
+    )
 
     # --- OCR backend (Open Code Review), see docs/DEPLOY.md «OCR-режим» ---
     ocr_enabled: bool = field(

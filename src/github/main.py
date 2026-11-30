@@ -8,7 +8,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 
 from .config import settings
 from .github_app import get_github_client, get_installation_id, get_installation_token
-from . import post
+from . import failure, post
 from .prompt import build_prompt
 from .reviewer import clone_pr, run_agent
 from .reviewers import ocr as ocr_backend
@@ -32,6 +32,7 @@ REVIEW_TRIGGERS = ("new PR", "new commits pushed", "label added")
 async def _handle_pr(
     repo_full_name: str, pr_number: int, trigger: str, backend: str = "pi"
 ) -> None:
+    pr = None
     try:
         logger.info("Handling %s for %s#%d via %s", trigger, repo_full_name, pr_number, backend)
         installation_id = get_installation_id(repo_full_name)
@@ -68,9 +69,15 @@ async def _handle_pr(
         )
         result = await run_agent(prompt, PROJECT_DIR)
         logger.info("Agent completed for %s#%d: %s", repo_full_name, pr_number, result[:300])
+        failure.clear_review_failure(pr)
         _release_trigger_label(pr, backend)
     except Exception:
+        # The webhook already answered 200, so GitHub will not retry: tell the PR
+        # itself that the review did not happen (task 032), then keep the cause in
+        # the journal only. OCR keeps its own reporting.
         logger.exception("Review failed for %s#%d", repo_full_name, pr_number)
+        if backend == "pi" and pr is not None:
+            failure.notify_review_failure(pr)
 
 
 def _release_trigger_label(pr, backend: str) -> None:

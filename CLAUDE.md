@@ -39,7 +39,9 @@ The app follows a simple webhook-to-review pipeline:
 
 6. **`src/github/reviewers/ocr.py`** — optional second backend: runs the `ocr` CLI (alibaba/open-code-review) on the same clone, parses its JSON report and posts one review with inline comments (never approves). Selected by the `need_review_ocr` label when `OCR_ENABLED=1`; `need_review` still goes to Pi. See `docs/DEPLOY.md` → «OCR-режим».
 
-7. **`src/github/config.py`** — Dataclass-based settings loaded from environment variables. Singleton `settings` instance used throughout.
+7. **`src/github/failure.py`** — failure signal for a review that never finished (task 032): adds `review_failed` and one fixed-text comment (no exception text, no extra LLM call), deduplicates by hidden marker, and clears the label on the next successful review. Each GitHub call is guarded separately.
+
+8. **`src/github/config.py`** — Dataclass-based settings loaded from environment variables. Singleton `settings` instance used throughout.
 
 **Flow:** GitHub webhook → signature check → background task → get installation token → clone PR → run Pi **or** OCR (by PR label) → post review/comment on PR.
 
@@ -56,5 +58,6 @@ Environment variables (see `.env.example`):
 - `GITHUB_PR_LABEL` — defaults to `need_review`
 - `REVIEW_SKIP_SAME_SHA` — on by default: do not post a second review on an already reviewed head SHA
 - `REVIEW_REMOVE_LABEL` — on by default: the trigger label (`need_review`) is taken off the PR after a posted review, so it means "waiting for review". Consequence: a later push does not re-review until the label is added again
+- `REVIEW_FAILED_LABEL` — defaults to `review_failed`: put on a PR whose review crashed. Paired with one secret-free comment (marker-deduplicated); it never triggers a review itself
 - `BOT_LOGIN` — the bot account whose reviews count as our own, defaults to `gcs-fedor[bot]`
 - OCR backend (off unless `OCR_ENABLED=1`): `OCR_BIN`, `OCR_LABEL` (default `need_review_ocr`), `OCR_LLM_URL`, `OCR_LLM_MODEL`, `OCR_LLM_TOKEN`, `OCR_LLM_PROTOCOL`, `OCR_LLM_TIMEOUT`, `OCR_HTTPS_PROXY`, `OCR_REVIEW_TIMEOUT`, `OCR_CONCURRENCY`, `OCR_MAX_COMMENTS`, `OCR_LOG_DIR` — see `docs/DEPLOY.md`
