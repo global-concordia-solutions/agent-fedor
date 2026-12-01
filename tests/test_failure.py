@@ -124,6 +124,13 @@ def test_clear_is_a_no_op_when_absent_or_broken() -> None:
 
 class _Repo:
     clone_url = "https://github.com/o/r"
+    full_name = "o/r"
+
+    def get_label(self, name):
+        raise RuntimeError("404 UnknownObjectException")
+
+    def create_label(self, name, color="", description=""):
+        return name
 
     def __init__(self, pr: _PR) -> None:
         self._pr = pr
@@ -162,10 +169,14 @@ def test_handler_signals_failure_and_keeps_the_cause_private(monkeypatch) -> Non
     assert "sk-or-v1-DEADBEEF" not in pr.comments[0].body
 
 
-def test_handler_failure_keeps_the_trigger_label(monkeypatch) -> None:
-    pr = _PR(["need_review"])
+def test_handler_failure_marks_the_pr_and_drops_the_in_progress_label(monkeypatch) -> None:
+    # The request label was consumed when the run started, so a failure leaves
+    # ``review_failed`` alone: the retry recipe is "remove it, re-add need_review".
+    pr = _PR(["need_review", settings.review_in_progress_label])
     _run(monkeypatch, pr)
-    assert "need_review" in _label_names(pr)
+    names = _label_names(pr)
+    assert settings.review_failed_label in names
+    assert settings.review_in_progress_label not in names
 
 
 def test_handler_success_clears_failure_label(monkeypatch) -> None:

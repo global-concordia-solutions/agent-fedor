@@ -205,6 +205,27 @@ curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $ROUTERAI_API
 cd /tmp && /usr/local/bin/pi-review -p "say ok" --mode text --no-session   # печатает ok
 ```
 
+### Промпт и workflow меток (034)
+
+Промпт ревьюера — файл `prompts/review.md` в репозитории (правится как markdown,
+без Python), методология — скилл `.pi/skills/code-review/SKILL.md`. Всё это
+распаковывается в `/opt/agent-fedor` вместе с кодом; отдельных шагов установки нет.
+Посмотреть готовый текст промпта, ничего не публикуя: `just prompt owner/repo N`.
+Подробности — `docs/PROMPT.md`.
+
+Метки рабочего процесса создаются автоматически при первом запуске:
+
+| Метка | Кто ставит | Смысл |
+|---|---|---|
+| `need_review` | человек | запрос ревью, триггер |
+| `in_review` | сервис | ревью идёт прямо сейчас |
+| `need_fix` | агент | нужны правки, апрува нет |
+| `ready_to_merge` | агент | проверено и одобрено |
+| `review_failed` | сервис | ревью не выполнилось |
+
+Имена переопределяются в `env.conf`: `REVIEW_IN_PROGRESS_LABEL`,
+`REVIEW_NEED_FIX_LABEL`, `REVIEW_READY_LABEL`, `REVIEW_FAILED_LABEL`.
+
 ### Ключ GitHub App и настройка webhook
 
 Приватный ключ App кладётся в `/etc/agent-fedor/github-app.pem` вручную (не копируется автоматически).

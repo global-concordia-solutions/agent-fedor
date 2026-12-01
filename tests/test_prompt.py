@@ -1,10 +1,22 @@
-"""Unit tests for the reviewer prompt (no network, no GitHub)."""
+"""Unit tests for the reviewer prompt (no network, no GitHub).
+
+The prompt lives in ``prompts/review.md`` so its owner can edit it without touching
+Python; these tests guard the contract that code depends on (placeholders render,
+workflow steps and report sections are present, the dry run forbids posting).
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from src.github.prompt import DRY_RUN_NOTICE, PROMPT_TEMPLATE, build_prompt
+from src.github.prompt import (
+    DRY_RUN_PATH,
+    SKILL_PATH,
+    TEMPLATE_PATH,
+    build_prompt,
+    render,
+    template_text,
+)
 
 DEFAULTS = {
     "repo": "acme/widgets",
@@ -25,126 +37,52 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-# --- the investigation checklist -----------------------------------------
+# --- the prompt is a file the owner edits ---------------------------------
 
 
-def test_prompt_says_to_look_beyond_the_diff() -> None:
+def test_prompt_is_an_editable_markdown_file() -> None:
+    assert TEMPLATE_PATH.is_file()
+    assert TEMPLATE_PATH.suffix == ".md"
+    text = template_text()
+    # placeholders live in the file, not in the code
+    for placeholder in ("$repo", "$pr", "$trigger", "$clone_path"):
+        assert placeholder in text, placeholder
+
+
+def test_placeholders_are_all_filled() -> None:
     prompt = _prompt()
-    assert "HOW TO INVESTIGATE" in prompt
-    # callers of changed symbols, consumers of changed contracts
-    assert "grep the whole repo" in prompt
-    assert "All consumers of changed contracts" in prompt
-    assert "Whole places, not hunks" in prompt
-
-
-def test_prompt_lists_all_defect_classes() -> None:
-    prompt = _prompt()
-    for needle in (
-        "Build & packaging",
-        "Processes & resources",
-        "Concurrency:",
-        "Security:",
-        "Errors & boundaries",
-        "Behavior regressions",
-        "Tests:",
-    ):
-        assert needle in prompt, needle
-
-
-def test_prompt_requires_verdict_per_class_and_verification() -> None:
-    prompt = _prompt()
-    assert "explicit verdict" in prompt
-    assert "`checked`" in prompt
-    assert "`not applicable`" in prompt
-    # no unproven hypotheses in the report
-    assert "drop anything you cannot prove" in prompt
-    # deduplication against existing discussion
-    assert "just review-comments" in prompt
-
-
-# --- report format --------------------------------------------------------
-
-
-def test_prompt_defines_report_template() -> None:
-    prompt = _prompt()
-    for needle in (
-        "## Verdict",
-        "## Blockers",
-        "## Notes",
-        "## Checked",
-        "## Liked",
-    ):
-        assert f"\n{needle}\n" in prompt, needle
-    flat = _flat(prompt)
-    # Checked is a bullet list, one defect class per line
-    assert "- build & packaging:" in prompt
-    assert "- concurrency: found:" in prompt
-    assert "- tests: no test covers the new branch" in prompt
-    # Russian discussion keeps the same sections with Russian headings
-    assert "## Вердикт" in prompt
-    assert "## Блокеры" in prompt
-    assert "## Проверено" in prompt
-    assert 'never "checked: a, b, c"' in flat
-    assert 'never "~545"' in flat
-
-
-def test_prompt_defines_inline_comment_rules() -> None:
-    flat = _flat(_prompt())
-    assert "`[blocker]` / `[major]` / `[minor]`" in flat
-    assert "what is" in flat and "wrong → why it matters → the minimal fix" in flat
-    assert "at most 6 lines" in flat
-    assert 'never write "overall this looks fine"' in flat
-    assert "Headings follow the discussion language" in flat
-    assert "language of the PR discussion" in flat
-    assert "identifiers and paths" in flat
-
-
-def test_prompt_keeps_existing_rules() -> None:
-    prompt = _prompt()
-    assert "gcs-fedor[bot]" in prompt
-    assert "You are FULLY autonomous" in prompt
-    assert "SINGLE LINE" in prompt
-    assert "just submit-review-file acme/widgets 712" in prompt
-    assert "just approve acme/widgets 712" in prompt
-    # the single-line rule is scoped to string arguments only
-    assert "a `just` command that takes a string argument MUST be a SINGLE LINE" in _flat(prompt)
-
-
-# --- review is posted from a file (no \n escaping) ------------------------
-
-
-def test_prompt_posts_the_review_from_a_file() -> None:
-    prompt = _prompt()
-    assert "HOW TO WRITE THE REVIEW" in prompt
-    assert "write` → " in prompt
-    assert "{clone_path}/.fedor/review.json".replace("{clone_path}", DEFAULTS["clone_path"]) in prompt
-    flat = _flat(prompt)
-    assert "Never pass a review body as a command argument" in flat
-    assert 'just submit-review-file acme/widgets 712 COMMENT' in flat
-    assert 'just comment-file' in flat
-
-
-def test_prompt_forbids_literal_escapes() -> None:
-    prompt = _prompt()
-    assert "Do NOT write" in prompt
-    assert "literal `\\n` or `\\t`" in prompt
-    assert "### Notes (file-level)" in prompt
-    # the JSON example is still a JSON object after rendering
-    assert '"comments": [{"path": "src/app.py", "line": 42' in prompt
-
-
-# --- rendering ------------------------------------------------------------
-
-
-def test_every_placeholder_is_filled() -> None:
-    prompt = _prompt()
-    for leftover in ("{repo}", "{pr}", "{trigger}", "{clone_path}", "{base_sha}", "{head_sha}"):
-        assert leftover not in prompt, leftover
+    assert "$" not in prompt.replace("$(", "").replace("$$", "")
     assert "acme/widgets" in prompt
     assert "#712" in prompt
     assert "new commits pushed" in prompt
     assert DEFAULTS["base_sha"] in prompt
     assert DEFAULTS["head_sha"] in prompt
+
+
+def test_labels_are_configurable() -> None:
+    monkeypatch_free = render(
+        TEMPLATE_PATH,
+        {
+            "repo": "o/r",
+            "pr": 1,
+            "trigger": "t",
+            "clone_path": "/c",
+            "base_sha": "b",
+            "head_sha": "h",
+            "skill_path": SKILL_PATH,
+            "label_trigger": "need_review",
+            "label_in_progress": "in_review",
+            "label_need_fix": "need_fix",
+            "label_ready": "ready_to_merge",
+        },
+    )
+    flat = _flat(monkeypatch_free)
+    assert "just label-add o/r 1 in_review" in flat
+    assert "just label-remove o/r 1 need_review" in flat
+    # the default build_prompt uses the configured label names
+    flat = _flat(_prompt())
+    assert "just label-add acme/widgets 712 in_review" in flat
+    assert "need_fix" in flat and "ready_to_merge" in flat
 
 
 def test_clone_path_is_absolute() -> None:
@@ -153,13 +91,80 @@ def test_clone_path_is_absolute() -> None:
     assert "\nrelative/clone" not in prompt
 
 
-def test_summary_template_placeholder_survives_formatting() -> None:
-    # The review-file JSON example is doubled-braced in the template; after
-    # rendering it must be a single-braced JSON example.
+# --- the workflow the reviewer must follow --------------------------------
+
+
+def test_prompt_defines_the_label_workflow() -> None:
     prompt = _prompt()
-    assert "{{" not in prompt
-    assert '{"body": "the summary as markdown, with real line breaks",' in prompt
-    assert '"comments": [{"path": "src/app.py", "line": 42, "side": "RIGHT"' in prompt
+    flat = _flat(prompt)
+    assert "FOLLOW THIS WORKFLOW EXACTLY" in prompt
+    assert "Remove the label" in flat or "label-remove acme/widgets 712 need_review" in flat
+    assert "in_review" in prompt
+    assert "need_fix" in prompt
+    assert "ready_to_merge" in prompt
+    # approval and the ready label are ordered
+    assert "approve first, then add" in flat
+    # the in-progress label never survives a run
+    assert "MUST leave the PR without" in flat
+
+
+def test_prompt_declares_a_read_only_review() -> None:
+    flat = _flat(_prompt())
+    assert "MUST NOT modify, commit, or push any code" in flat
+    assert "strictly read-only review" in flat
+    assert "NEVER edit files" in flat
+    assert "NEVER create a new branch" in flat
+    # no command can edit code at all
+    assert "There is no command that edits code" in flat
+    assert "submit-review-file" not in _prompt()
+
+
+def test_prompt_points_at_the_code_review_skill() -> None:
+    flat = _flat(_prompt())
+    assert "`code-review` skill" in flat
+    assert str(SKILL_PATH) in _prompt()
+    assert SKILL_PATH.is_file()
+
+
+# --- report format --------------------------------------------------------
+
+
+def test_prompt_defines_severity_grouped_report() -> None:
+    prompt = _prompt()
+    for needle in ("## Verdict", "## Blocking", "## Major", "## Minor", "## Nitpick"):
+        assert f"\n{needle}\n" in prompt, needle
+    flat = _flat(prompt)
+    assert "## Remaining concerns" in prompt
+    # every issue carries an actionable fix
+    assert "**Fix:**" in prompt
+    assert "Every issue needs a concrete `Fix:`" in flat
+    # Russian discussion keeps the same sections with Russian headings
+    assert "## Вердикт" in prompt
+    assert "## Блокирующее" in prompt
+    assert "## Остаётся решить" in prompt
+
+
+def test_prompt_posts_the_summary_from_a_file() -> None:
+    prompt = _prompt()
+    assert "HOW TO POST THE SUMMARY" in prompt
+    assert "{clone_path}/.fedor/review.md".replace("{clone_path}", DEFAULTS["clone_path"]) in prompt
+    flat = _flat(prompt)
+    assert "Never pass a review body as a command argument" in flat
+    assert "just comment-file acme/widgets 712" in prompt
+
+
+def test_prompt_forbids_literal_escapes() -> None:
+    flat = _flat(_prompt())
+    assert "Do NOT write literal `\\n` or `\\t`" in flat
+
+
+def test_prompt_keeps_existing_rules() -> None:
+    prompt = _prompt()
+    flat = _flat(prompt)
+    assert "gcs-fedor[bot]" in prompt
+    assert "You are FULLY autonomous" in prompt
+    assert "SINGLE LINE" in prompt
+    assert "just approve acme/widgets 712" in prompt
 
 
 # --- dry run --------------------------------------------------------------
@@ -167,13 +172,15 @@ def test_summary_template_placeholder_survives_formatting() -> None:
 
 def test_dry_run_forbids_posting() -> None:
     prompt = _prompt(dry_run=True)
-    assert prompt.endswith(DRY_RUN_NOTICE)
+    assert prompt.rstrip().endswith(template_text(DRY_RUN_PATH).rstrip())
     assert "DRY RUN — DO NOT POST" in prompt
     assert "do not post" in prompt
+    for command in ("label-add", "label-remove", "comment-file", "approve"):
+        assert command in prompt
 
 
 def test_default_prompt_has_no_dry_run_notice() -> None:
-    assert DRY_RUN_NOTICE not in _prompt()
+    assert "DRY RUN — DO NOT POST" not in _prompt()
 
 
 def test_prompt_stays_compact() -> None:

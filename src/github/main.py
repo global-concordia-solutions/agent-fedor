@@ -8,7 +8,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 
 from .config import settings
 from .github_app import get_github_client, get_installation_id, get_installation_token
-from . import failure, post
+from . import failure, labels, post
 from .prompt import build_prompt
 from .reviewer import clone_pr, run_agent
 
@@ -30,6 +30,7 @@ REVIEW_TRIGGERS = ("new PR", "new commits pushed", "label added")
 
 async def _handle_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
     pr = None
+    repo = None
     try:
         logger.info("Handling %s for %s#%d", trigger, repo_full_name, pr_number)
         installation_id = get_installation_id(repo_full_name)
@@ -45,6 +46,12 @@ async def _handle_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
                 logger.info("%s for %s#%d — %s", skip, repo_full_name, pr_number, trigger)
                 return
 
+        # The label is the request, so it is taken off before the review starts: from
+        # now on the PR says "a reviewer is working on it" and never looks queued
+        # twice. The reviewer sets the outcome label itself (task 034), so nothing is
+        # released after the run.
+        _claim(pr, repo)
+
         clone_path = await clone_pr(repo.clone_url, pr.head.sha, token)
 
         prompt = build_prompt(
@@ -58,39 +65,28 @@ async def _handle_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
         result = await run_agent(prompt, PROJECT_DIR)
         logger.info("Agent completed for %s#%d: %s", repo_full_name, pr_number, result[:300])
         failure.clear_review_failure(pr)
-        _release_trigger_label(pr)
     except Exception:
         # The webhook already answered 200, so GitHub will not retry: tell the PR
         # itself that the review did not happen (task 032), then keep the cause in
         # the journal only.
         logger.exception("Review failed for %s#%d", repo_full_name, pr_number)
         if pr is not None:
-            failure.notify_review_failure(pr)
+            failure.notify_review_failure(pr, repo)
 
 
-def _release_trigger_label(pr) -> None:
-    """Drop the label that asked for this review once the review is posted.
+def _claim(pr, repo) -> None:
+    """Move the PR from "waiting for review" to "in review".
 
-    The label is the request: leaving it on the PR would make a reviewed PR look
-    like it is still waiting. Removal is best-effort — a failed label update must
-    not turn a good review into a failure.
+    Best-effort on purpose: a label API hiccup must not stop a review that is
+    otherwise ready to run.
     """
     if not settings.review_remove_label:
         return
-    label = settings.github_pr_label
-    if not label:
-        return
-    try:
-        if label in {item.name for item in pr.get_labels()}:
-            pr.remove_from_labels(label)
-            logger.info(
-                "Removed label %r from PR #%s", label, getattr(pr, "number", "?")
-            )
-    except Exception:  # noqa: BLE001
-        logger.warning(
-            "Could not remove label %r from PR #%s", label, getattr(pr, "number", "?"),
-            exc_info=True,
-        )
+    for label in settings.workflow_labels:
+        labels.ensure(repo, label)
+    if settings.github_pr_label:
+        labels.remove(pr, settings.github_pr_label)
+    labels.add(pr, settings.review_in_progress_label)
 
 
 BOT_LOGIN = settings.bot_login
@@ -114,6 +110,10 @@ def _wants_review(labels: list[dict]) -> bool:
 
 # key: "owner/repo#123" → pending asyncio.Task
 _pending: dict[str, asyncio.Task] = {}
+# key: "owner/repo#123" → the run in progress. Two runs on one PR share the same
+# clone directory (``<CLONE_DIR>/<head_sha>``) and the second one deletes it under
+# the first, so a PR is never reviewed twice at the same time (seen on shelter#1193).
+_running: dict[str, asyncio.Task] = {}
 
 
 def _schedule_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
@@ -130,7 +130,19 @@ def _schedule_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
         logger.info("Waiting %ds before handling %s (%s)", delay, key, trigger)
         await asyncio.sleep(delay)
         _pending.pop(key, None)
-        await _handle_pr(repo_full_name, pr_number, trigger)
+
+        active = _running.get(key)
+        if active is not None and not active.done():
+            logger.info("Skip %s (%s): a review is already running", key, trigger)
+            return
+
+        task = asyncio.create_task(_handle_pr(repo_full_name, pr_number, trigger))
+        _running[key] = task
+        try:
+            await task
+        finally:
+            if _running.get(key) is task:
+                _running.pop(key, None)
 
     _pending[key] = asyncio.create_task(_delayed())
 

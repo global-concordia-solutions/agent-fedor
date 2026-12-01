@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 
+from . import labels
 from .config import settings
 
 logger = logging.getLogger(__name__)
@@ -45,44 +46,26 @@ def failure_comment_body() -> str:
     )
 
 
-def _labels(pr) -> set[str]:
-    return {label.name for label in pr.get_labels()}
+def notify_review_failure(pr, repo=None) -> None:
+    """Mark the PR as failed and leave one deduplicated comment. Never raises.
 
-
-def notify_review_failure(pr) -> None:
-    """Mark the PR as failed and leave one deduplicated comment. Never raises."""
+    The in-progress label is dropped as well: the run is over, so leaving it would
+    tell everyone that a reviewer is still working on the PR.
+    """
+    if repo is not None:
+        labels.ensure(repo, settings.review_failed_label)
+    labels.remove(pr, settings.review_in_progress_label)
     _add_failure_label(pr)
     _post_failure_comment(pr)
 
 
 def clear_review_failure(pr) -> None:
     """Take the failure label off a PR whose review has just succeeded."""
-    label = settings.review_failed_label
-    if not label:
-        return
-    try:
-        if label in _labels(pr):
-            pr.remove_from_labels(label)
-            logger.info("Removed failure label %r from PR #%s", label, _number(pr))
-    except Exception:  # noqa: BLE001
-        logger.warning(
-            "Could not remove failure label %r from PR #%s", label, _number(pr),
-            exc_info=True,
-        )
+    labels.remove(pr, settings.review_failed_label)
 
 
 def _add_failure_label(pr) -> None:
-    label = settings.review_failed_label
-    if not label:
-        return
-    try:
-        if label not in _labels(pr):
-            pr.add_to_labels(label)
-            logger.info("Added failure label %r to PR #%s", label, _number(pr))
-    except Exception:  # noqa: BLE001
-        logger.warning(
-            "Could not add failure label %r to PR #%s", label, _number(pr), exc_info=True
-        )
+    labels.add(pr, settings.review_failed_label)
 
 
 def _post_failure_comment(pr) -> None:

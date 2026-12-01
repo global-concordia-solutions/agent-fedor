@@ -60,6 +60,33 @@ class Settings:
     review_failed_label: str = field(
         default_factory=lambda: os.environ.get("REVIEW_FAILED_LABEL", "review_failed")
     )
+    # --- Workflow labels the reviewer sets itself (task 034) ---
+    # "A reviewer is working on this PR right now"; removed when the review is posted.
+    review_in_progress_label: str = field(
+        default_factory=lambda: os.environ.get("REVIEW_IN_PROGRESS_LABEL", "in_review")
+    )
+    # "The author has code changes to make"; set instead of an approval.
+    review_need_fix_label: str = field(
+        default_factory=lambda: os.environ.get("REVIEW_NEED_FIX_LABEL", "need_fix")
+    )
+    # "Reviewed and approved"; set together with the approval.
+    review_ready_label: str = field(
+        default_factory=lambda: os.environ.get("REVIEW_READY_LABEL", "ready_to_merge")
+    )
+
+    @property
+    def workflow_labels(self) -> tuple[str, ...]:
+        """Labels the reviewer creates and toggles itself."""
+        return tuple(
+            label
+            for label in (
+                self.review_in_progress_label,
+                self.review_need_fix_label,
+                self.review_ready_label,
+                self.review_failed_label,
+            )
+            if label
+        )
 
     @property
     def github_private_key(self) -> str:

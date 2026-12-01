@@ -4,7 +4,7 @@ import logging
 import os
 import sys
 
-from . import post
+from . import labels, post
 from .config import settings
 from .github_app import get_github_client, get_installation_id, get_installation_token
 from .graphql import get_review_threads, resolve_all_threads
@@ -81,6 +81,21 @@ def cmd_approve(args: argparse.Namespace) -> None:
         logger.info("Resolved %d threads before approving", resolved)
 
     post.approve(pr, args.message, force=True)
+
+
+def cmd_label_add(args: argparse.Namespace) -> None:
+    gh, _ = _get_client(args.repo)
+    repo = gh.get_repo(args.repo)
+    pr = repo.get_pull(args.pr)
+    labels.ensure(repo, args.label)
+    labels.add(pr, args.label)
+
+
+def cmd_label_remove(args: argparse.Namespace) -> None:
+    gh, _ = _get_client(args.repo)
+    repo = gh.get_repo(args.repo)
+    pr = repo.get_pull(args.pr)
+    labels.remove(pr, args.label)
 
 
 def cmd_reply_comment(args: argparse.Namespace) -> None:
@@ -165,6 +180,16 @@ def main() -> None:
     p_approve.add_argument("message", nargs="?", default="", help="Optional approval message")
     p_approve.add_argument("--force", action="store_true", help="Approve even if this commit is already approved")
 
+    p_label_add = sub.add_parser("label-add", help="Add a label to a PR (idempotent)")
+    p_label_add.add_argument("repo", help="Repository full name (owner/repo)")
+    p_label_add.add_argument("pr", type=int, help="PR number")
+    p_label_add.add_argument("label", help="Label name")
+
+    p_label_remove = sub.add_parser("label-remove", help="Remove a label from a PR (idempotent)")
+    p_label_remove.add_argument("repo", help="Repository full name (owner/repo)")
+    p_label_remove.add_argument("pr", type=int, help="PR number")
+    p_label_remove.add_argument("label", help="Label name")
+
     p_reply = sub.add_parser("reply-comment", help="Reply to a review comment")
     p_reply.add_argument("repo", help="Repository full name (owner/repo)")
     p_reply.add_argument("pr", type=int, help="PR number")
@@ -201,6 +226,8 @@ def main() -> None:
         "comments": cmd_comments,
         "approve": cmd_approve,
         "reply-comment": cmd_reply_comment,
+        "label-add": cmd_label_add,
+        "label-remove": cmd_label_remove,
         "review-comments": cmd_review_comments,
         "submit-review": cmd_submit_review,
         "submit-review-file": cmd_submit_review_file,
