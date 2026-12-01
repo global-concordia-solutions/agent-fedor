@@ -24,6 +24,13 @@ class Settings:
     agent_timeout: int = field(
         default_factory=lambda: int(os.environ.get("AGENT_TIMEOUT", "600"))
     )
+    # Pi thinking level for the review agent. "low" keeps reasoning tokens from
+    # dominating the run: at the default "medium" a scoped review spent 91% of its
+    # output on reasoning and averaged ~8s per turn, hitting the agent timeout.
+    # The wrapper ``pi-review`` reads AGENT_THINKING; this field documents the knob.
+    agent_thinking: str = field(
+        default_factory=lambda: os.environ.get("AGENT_THINKING", "low")
+    )
     clone_dir: Path = field(
         default_factory=lambda: Path(
             os.environ.get("CLONE_DIR", "/tmp/agent-fedor-repos")
