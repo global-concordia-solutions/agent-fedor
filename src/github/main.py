@@ -108,16 +108,24 @@ def _wants_review(labels: list[dict]) -> bool:
     return settings.github_pr_label in {label.get("name") for label in labels}
 
 
-# key: "owner/repo#123" → pending asyncio.Task
+# Pending debounce timers, the run queue and the runs in progress live apart so that
+# "where is my PR?" is answerable from the journal: a PR with the trigger label still
+# on it is queued, a PR with ``in_review`` is actually being reviewed.
 _pending: dict[str, asyncio.Task] = {}
-# key: "owner/repo#123" → the run in progress. Two runs on one PR share the same
-# clone directory (``<CLONE_DIR>/<head_sha>``) and the second one deletes it under
-# the first, so a PR is never reviewed twice at the same time (seen on shelter#1193).
+# key -> trigger, in arrival order. A PR appears once however many webhooks it sends.
+_queue: dict[str, str] = {}
+# key -> the run in progress. Two runs on one PR share the same clone directory
+# (``<CLONE_DIR>/<head_sha>``) and the second one deletes it under the first, so a PR
+# is never reviewed twice at the same time (seen on shelter#1193).
 _running: dict[str, asyncio.Task] = {}
 
 
 def _schedule_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
-    """Debounce: cancel previous timer for this PR, start a new one."""
+    """Debounce: reset the timer for this PR, then enqueue it when the timer fires.
+
+    A burst of webhooks for one PR collapses into a single queued run; how many of
+    them actually run at once is bounded by ``REVIEW_MAX_CONCURRENT`` (see ``_pump``).
+    """
     key = f"{repo_full_name}#{pr_number}"
 
     old = _pending.pop(key, None)
@@ -130,21 +138,50 @@ def _schedule_pr(repo_full_name: str, pr_number: int, trigger: str) -> None:
         logger.info("Waiting %ds before handling %s (%s)", delay, key, trigger)
         await asyncio.sleep(delay)
         _pending.pop(key, None)
-
-        active = _running.get(key)
-        if active is not None and not active.done():
-            logger.info("Skip %s (%s): a review is already running", key, trigger)
-            return
-
-        task = asyncio.create_task(_handle_pr(repo_full_name, pr_number, trigger))
-        _running[key] = task
-        try:
-            await task
-        finally:
-            if _running.get(key) is task:
-                _running.pop(key, None)
+        _enqueue(key, repo_full_name, pr_number, trigger)
 
     _pending[key] = asyncio.create_task(_delayed())
+
+
+def _enqueue(key: str, repo_full_name: str, pr_number: int, trigger: str) -> None:
+    """Put a PR in line. Idempotent: a queued or running PR keeps its place."""
+    if key in _running:
+        logger.info("Skip %s (%s): a review is already running", key, trigger)
+        return
+    if key in _queue:
+        logger.info("Already queued: %s (%s)", key, trigger)
+        return
+    _queue[key] = trigger
+    logger.info(
+        "Queued %s (%s); %d running, %d waiting", key, trigger, len(_running), len(_queue)
+    )
+    _pump()
+
+
+def _pump() -> None:
+    """Start queued PRs while there is capacity.
+
+    ``REVIEW_MAX_CONCURRENT`` gates *how many run at once*, not how many are accepted:
+    a burst of labels queues up and each PR starts as a slot frees.
+    """
+    limit = max(1, settings.review_max_concurrent)
+    while _queue and len(_running) < limit:
+        key = next(iter(_queue))
+        trigger = _queue.pop(key)
+        repo_full_name, pr_number = key.rsplit("#", 1)
+        task = asyncio.create_task(_handle_pr(repo_full_name, int(pr_number), trigger))
+        _running[key] = task
+        task.add_done_callback(lambda t, k=key: _finished(k, t))
+
+
+def _finished(key: str, task: asyncio.Task) -> None:
+    if _running.get(key) is task:
+        _running.pop(key, None)
+    if task.cancelled():
+        logger.info("Run for %s was cancelled", key)
+    elif task.exception() is not None:
+        logger.error("Run for %s crashed: %s", key, task.exception())
+    _pump()
 
 
 @app.post("/webhook")

@@ -58,5 +58,6 @@ Environment variables (see `.env.example`):
 - `REVIEW_REMOVE_LABEL` — on by default: the trigger label (`need_review`) is taken off the PR after a posted review, so it means "waiting for review". Consequence: a later push does not re-review until the label is added again
 - `REVIEW_FAILED_LABEL` — defaults to `review_failed`: put on a PR whose review crashed. Paired with one secret-free comment (marker-deduplicated); it never triggers a review itself
 - Workflow labels the reviewer toggles itself: `REVIEW_IN_PROGRESS_LABEL` (default `in_review`), `REVIEW_NEED_FIX_LABEL` (default `need_fix`), `REVIEW_READY_LABEL` (default `ready_to_merge`). The service creates them and claims the PR (`need_review` off, `in_review` on) before the agent starts; the agent sets the outcome label after posting its review
+- `REVIEW_MAX_CONCURRENT` — how many PRs are reviewed at once (default 2). Extra PRs are queued and start as a slot frees; a PR that is already queued or running is never started twice
 - `BOT_LOGIN` — the bot account whose reviews count as our own, defaults to `gcs-fedor[bot]`
 - `ROUTERAI_API_TOKEN` — provider key for Pi (RouterAI); read from the environment by `models.json` (`"apiKey": "$ROUTERAI_API_TOKEN"`), never written to a config file

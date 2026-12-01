@@ -73,6 +73,12 @@ class Settings:
     review_ready_label: str = field(
         default_factory=lambda: os.environ.get("REVIEW_READY_LABEL", "ready_to_merge")
     )
+    # How many PRs are reviewed at the same time. Each run is one Pi process plus a git
+    # clone, and a review takes minutes: without a cap a burst of labels would start
+    # every PR at once and starve the container. Extra PRs wait instead of running.
+    review_max_concurrent: int = field(
+        default_factory=lambda: int(os.environ.get("REVIEW_MAX_CONCURRENT", "2"))
+    )
 
     @property
     def workflow_labels(self) -> tuple[str, ...]:

@@ -87,3 +87,61 @@ def test_different_prs_run_concurrently(monkeypatch) -> None:
     asyncio.run(_two_prs())
 
     assert sorted(started) == [7, 8]
+
+
+def test_the_queue_is_bounded_by_review_max_concurrent(monkeypatch) -> None:
+    """A burst of labels must not start every PR at once."""
+    running: list[int] = []
+    release = asyncio.Event()
+
+    async def _handle(repo, pr, trigger):
+        running.append(pr)
+        await release.wait()
+
+    monkeypatch.setattr(main, "_handle_pr", _handle)
+    monkeypatch.setattr(settings, "webhook_delay", 0)
+    monkeypatch.setattr(settings, "review_max_concurrent", 2)
+
+    async def _scenario() -> None:
+        for pr in (1, 2, 3, 4):
+            main._schedule_pr("o/r", pr, "label added")
+        await asyncio.sleep(0.05)
+        assert sorted(running) == [1, 2], "only REVIEW_MAX_CONCURRENT run at once"
+        assert set(main._queue) == {"o/r#3", "o/r#4"}, "the rest wait in line"
+
+        # A slot frees: the next queued PR starts.
+        main._running["o/r#1"].cancel()
+        await asyncio.sleep(0.05)
+        assert sorted(running) == [1, 2, 3]
+
+        release.set()
+        await asyncio.gather(*main._running.values(), return_exceptions=True)
+
+    asyncio.run(_scenario())
+    assert main._running == {}
+
+
+def test_a_queued_pr_keeps_its_place(monkeypatch) -> None:
+    """Re-triggering a waiting PR does not move it in the line."""
+    release = asyncio.Event()
+
+    async def _handle(repo, pr, trigger):
+        await release.wait()
+
+    monkeypatch.setattr(main, "_handle_pr", _handle)
+    monkeypatch.setattr(settings, "webhook_delay", 0)
+    monkeypatch.setattr(settings, "review_max_concurrent", 1)
+
+    async def _scenario() -> None:
+        main._schedule_pr("o/r", 1, "label added")   # runs
+        main._schedule_pr("o/r", 2, "label added")   # waits
+        main._schedule_pr("o/r", 3, "label added")   # waits
+        await asyncio.sleep(0.05)
+        main._schedule_pr("o/r", 3, "new commits pushed")  # re-trigger
+        await asyncio.sleep(0.05)
+        assert list(main._queue) == ["o/r#2", "o/r#3"], "order preserved, no duplicate"
+        release.set()
+        await asyncio.gather(*main._running.values(), return_exceptions=True)
+
+    asyncio.run(_scenario())
+    assert main._running == {}

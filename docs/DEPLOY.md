@@ -226,6 +226,14 @@ cd /tmp && /usr/local/bin/pi-review -p "say ok" --mode text --no-session   # п�
 Имена переопределяются в `env.conf`: `REVIEW_IN_PROGRESS_LABEL`,
 `REVIEW_NEED_FIX_LABEL`, `REVIEW_READY_LABEL`, `REVIEW_FAILED_LABEL`.
 
+**Очередь.** `REVIEW_MAX_CONCURRENT` (по умолчанию 2) ограничивает число
+одновременных ревью: метки на нескольких PR сразу не запускают все агенты, лишние
+PR ждут в очереди и стартуют по мере освобождения слотов. PR, который уже в очереди
+или в работе, второй раз не запускается (иначе два прогона снесли бы общий каталог
+клона `<CLONE_DIR>/<head_sha>`). В журнале состояние видно по строкам
+`Queued … N running, M waiting`, `Skip … a review is already running`,
+`Already queued: …`.
+
 ### Ключ GitHub App и настройка webhook
 
 Приватный ключ App кладётся в `/etc/agent-fedor/github-app.pem` вручную (не копируется автоматически).
