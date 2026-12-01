@@ -70,6 +70,7 @@ def test_labels_are_configurable() -> None:
             "base_sha": "b",
             "head_sha": "h",
             "skill_path": SKILL_PATH,
+            "JUST": "just --justfile /svc/justfile --working-directory /svc",
             "label_trigger": "need_review",
             "label_in_progress": "in_review",
             "label_need_fix": "need_fix",
@@ -77,11 +78,12 @@ def test_labels_are_configurable() -> None:
         },
     )
     flat = _flat(monkeypatch_free)
-    assert "just label-add o/r 1 in_review" in flat
-    assert "just label-remove o/r 1 need_review" in flat
+    assert "label-add o/r 1 in_review" in flat
+    assert "label-remove o/r 1 need_review" in flat
     # the default build_prompt uses the configured label names
     flat = _flat(_prompt())
-    assert "just label-add acme/widgets 712 in_review" in flat
+    assert "label-add acme/widgets 712 in_review" in flat
+    assert "just --justfile" in flat and "--working-directory" in flat
     assert "need_fix" in flat and "ready_to_merge" in flat
 
 
@@ -150,7 +152,7 @@ def test_prompt_posts_the_summary_from_a_file() -> None:
     assert "{clone_path}/.fedor/review.md".replace("{clone_path}", DEFAULTS["clone_path"]) in prompt
     flat = _flat(prompt)
     assert "Never pass a review body as a command argument" in flat
-    assert "just comment-file acme/widgets 712" in prompt
+    assert "comment-file acme/widgets 712" in prompt
 
 
 def test_prompt_forbids_literal_escapes() -> None:
@@ -164,7 +166,7 @@ def test_prompt_keeps_existing_rules() -> None:
     assert "gcs-fedor[bot]" in prompt
     assert "You are FULLY autonomous" in prompt
     assert "SINGLE LINE" in prompt
-    assert "just approve acme/widgets 712" in prompt
+    assert "approve acme/widgets 712" in prompt
 
 
 # --- dry run --------------------------------------------------------------
@@ -185,4 +187,20 @@ def test_default_prompt_has_no_dry_run_notice() -> None:
 
 def test_prompt_stays_compact() -> None:
     # The prompt is sent on every run; keep it well under a few thousand tokens.
-    assert len(_prompt()) < 12_000
+    # It carries the absolute justfile prefix, so the limit has to allow for it.
+    assert len(_prompt()) < 13_000
+
+
+def test_prompt_scopes_the_review_to_the_diff() -> None:
+    """A repository-wide walk turned 10-minute reviews into timeouts."""
+    flat = _flat(_prompt())
+    assert "SCOPE: THE DIFF, NOT THE REPOSITORY" in flat or "SCOPE: THE DIFF" in flat
+    # an explicit budget, so the agent stops exploring and writes the report
+    assert "Your budget is 40 tool calls" in flat
+    # the forbidden behaviours are named, not implied
+    assert "walking the whole repository" in flat
+    assert "`grep -rn` over the entire repo" in flat
+    assert "re-reading a file you already read" in flat
+    assert "exploring /" in flat or "exploring the service" in _prompt().lower()
+    # a class that needs repo-wide knowledge is skipped explicitly, not chased
+    assert "out of scope for this diff" in flat

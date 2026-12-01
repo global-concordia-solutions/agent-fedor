@@ -18,10 +18,11 @@ from __future__ import annotations
 from pathlib import Path
 from string import Template
 
-PROMPTS_DIR = Path(__file__).resolve().parent.parent.parent / "prompts"
+PROJECT_DIR = Path(__file__).resolve().parent.parent.parent
+PROMPTS_DIR = PROJECT_DIR / "prompts"
 TEMPLATE_PATH = PROMPTS_DIR / "review.md"
 DRY_RUN_PATH = PROMPTS_DIR / "dry-run.md"
-SKILL_PATH = Path(__file__).resolve().parent.parent.parent / ".pi/skills/code-review/SKILL.md"
+SKILL_PATH = PROJECT_DIR / ".pi/skills/code-review/SKILL.md"
 
 
 def template_text(path: Path = TEMPLATE_PATH) -> str:
@@ -60,6 +61,7 @@ def build_prompt(
             "base_sha": base_sha or "base",
             "head_sha": head_sha or "head",
             "skill_path": SKILL_PATH,
+            "JUST": f"just --justfile {PROJECT_DIR}/justfile --working-directory {PROJECT_DIR}",
             "label_trigger": _label("github_pr_label", "need_review"),
             "label_in_progress": _label("review_in_progress_label", "in_review"),
             "label_need_fix": _label("review_need_fix_label", "need_fix"),
