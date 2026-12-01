@@ -71,7 +71,7 @@ def _run(monkeypatch, pr: _PR, *, agent_fails: bool = False) -> None:
 
     monkeypatch.setattr(main, "clone_pr", _clone)
     monkeypatch.setattr(main, "run_agent", _agent)
-    asyncio.run(main._handle_pr("o/r", 7, "new commits pushed", "pi"))
+    asyncio.run(main._handle_pr("o/r", 7, "new commits pushed"))
 
 
 def test_successful_review_removes_the_trigger_label(monkeypatch) -> None:

@@ -151,7 +151,7 @@ def _run(monkeypatch, pr: _PR, *, agent_fails: bool = True) -> None:
 
     monkeypatch.setattr(main, "clone_pr", _clone)
     monkeypatch.setattr(main, "run_agent", _agent)
-    asyncio.run(main._handle_pr("o/r", 7, "new commits pushed", "pi"))
+    asyncio.run(main._handle_pr("o/r", 7, "new commits pushed"))
 
 
 def test_handler_signals_failure_and_keeps_the_cause_private(monkeypatch) -> None:

@@ -147,20 +147,63 @@ cd /opt/agent-fedor && pi -p "say hi" --mode text --no-session
 
 На живом PR: добавить метку `need_review` → в логах `Handling label added`, затем `Agent completed`.
 
-### Исходящий трафик (важно)
+### Провайдер и исходящий трафик
 
-Офисный egress — российский IP, а **OpenRouter отвечает `403 Access denied by security policy`** на такие
-адреса. Поэтому сервис ходит в провайдера через VPN-сервер:
+Провайдер — **RouterAI** (`https://routerai.ru/api/v1`), модель `~deepseek/deepseek-v4-flash-latest`.
+RouterAI доступен с российских адресов напрямую, поэтому egress-прокси (`fedor-proxy.service`,
+`connect-proxy.service` на VPN-сервере) больше не нужен и в `env.conf` не задаётся: `HTTPS_PROXY`
+/ `HTTP_PROXY` убраны. Юнит `fedor-proxy.service` можно оставить выключенным.
 
-- на `91.199.160.124` работает `connect-proxy.service` (`/usr/local/bin/connect-proxy.py`, HTTP CONNECT,
-  слушает только `127.0.0.1:8888`);
-- в LXC 209 — `fedor-proxy.service`: `ssh -N -L 127.0.0.1:8888:127.0.0.1:8888 root@91.199.160.124`
-  (ключ ограничен `permitopen`), сервису заданы `HTTPS_PROXY`/`HTTP_PROXY`, `git config http(s).proxy`;
-- модель Pi — `openrouter/~anthropic/claude-sonnet-latest` через враппер `/usr/local/bin/pi-review`
-  (`AGENT_COMMAND=/usr/local/bin/pi-review`).
+Настройка в контейнере:
 
-FRP для этого не подходит: он публикует порты офисной стороны на сервере (входящее направление),
-а тут нужен forward-туннель наружу.
+1. `models.json` у сервиса (`/root/.pi/agent/models.json`, режим 0600) объявляет провайдера и модель:
+
+   ```json
+   {
+     "providers": {
+       "routerai": {
+         "name": "RouterAI (GCS)",
+         "baseUrl": "https://routerai.ru/api/v1",
+         "api": "openai-completions",
+         "apiKey": "$ROUTERAI_API_TOKEN",
+         "authHeader": true,
+         "models": [
+           {
+             "id": "~deepseek/deepseek-v4-flash-latest",
+             "name": "DeepSeek V4 Flash Latest",
+             "reasoning": true,
+             "input": ["text"],
+             "contextWindow": 1048576,
+             "maxTokens": 32000
+           }
+         ]
+       }
+     }
+   }
+   ```
+
+   Ключ не хранится в файле: `$ROUTERAI_API_TOKEN` подставляется из окружения сервиса
+   (`/etc/agent-fedor/env.conf`, `EnvironmentFile` в юните).
+
+2. `ROUTERAI_API_TOKEN=<ключ RouterAI>` — единственная строка, которую владелец вписывает вручную
+   прямо в контейнере. Ключ не копируется между машинами и не печатается в логах.
+
+3. Враппер `/usr/local/bin/pi-review` фиксирует провайдера и модель (на него смотрит
+   `AGENT_COMMAND=/usr/local/bin/pi-review`):
+
+   ```sh
+   #!/bin/sh
+   exec /usr/local/bin/pi --model 'routerai/~deepseek/deepseek-v4-flash-latest' "$@"
+   ```
+
+Проверка:
+
+```sh
+set -a; . /etc/agent-fedor/env.conf; set +a
+curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $ROUTERAI_API_TOKEN" \
+  https://routerai.ru/api/v1/credits      # 200 = ключ живой
+cd /tmp && /usr/local/bin/pi-review -p "say ok" --mode text --no-session   # печатает ok
+```
 
 ### Ключ GitHub App и настройка webhook
 
@@ -177,112 +220,3 @@ WEBHOOK_URL=https://fedor.demo.g-concordia.com/webhook \
 Скрипт печатает текущие и новые `url`/`content_type` (сам секрет не выводит) и список событий App —
 события `Pull requests`, `Issue comments`, `Pull request review comments`, `Pull request reviews`
 задаются в настройках App (API их менять не умеет).
-
-## OCR-режим (open-code-review рядом с Pi)
-
-С 2026-11-27 в сервисе два бэкенда ревью, маршрутизация — по метке PR:
-
-| Метка | Бэкенд | Поведение |
-|---|---|---|
-| `need_review` | Pi (`pi-review`) | как раньше: комментарии, реплаи, апрув |
-| `need_review_ocr` | OCR (`ocr review`) | только комментарии к диффу + summary, **без апрува** |
-
-Метка `need_review` и Pi-путь при этом не менялись. Если на PR висят обе метки —
-побеждает `need_review_ocr` (явный признак «прогнать OCR»); после снятия метки PR
-снова обслуживается Pi.
-
-**Текущий режим (с 2026-11-27): OCR выключен** — `OCR_ENABLED=false` в
-`/etc/agent-fedor/env.conf`, метка `need_review_ocr` игнорируется, все PR идут в Pi.
-Код бэкенда и метка сохранены как запасной путь; включается строкой `OCR_ENABLED=1`
-(см. «OCR-режим» ниже). Промпт Pi — `src/github/prompt.py`, разбор и сухой прогон —
-`docs/PROMPT.md`.
-
-### Как это работает
-
-1. Webhook (тот же App, тот же `/webhook`) видит `opened`/`synchronize`/`labeled`
-   и вызывает `_resolve_backend()` (`src/github/main.py`).
-2. Для `ocr` код клонирует PR (как для Pi) и запускает
-   `ocr review --repo <clone> --from <base.sha> --to <head.sha> --format json
-   --audience agent --output <clone>/.ocr-report.json` (`src/github/reviewers/ocr.py`).
-3. JSON-отчёт маппится в один review с inline-комментариями (`event=COMMENT`).
-   Находки без строки, а также всё сверх `OCR_MAX_COMMENTS`, уходят в тело review.
-   Если GitHub отклоняет batch (422 — строка вне диффа), комментарии постятся
-   по одному, а невлезшие перечисляются отдельным issue-комментарием.
-   Пустой результат → один issue-комментарий «проблем не найдено».
-4. Апрува нет никогда: `need_review_ocr` — только комментарии, чтобы сравнение с Pi
-   было безопасным.
-
-OCR не участвует в диалоге: комментарии разработчиков, ревью-треды и issue-комментарии
-по-прежнему обрабатывает только Pi (и только если есть `need_review`).
-
-### Установка на LXC 209 (факт 2026-11-27)
-
-`npm` внутри контейнера сломан (пакет `minipass-flush` падает на
-`Class extends value undefined`), поэтому ставили статический бинарь install-скриптом,
-а не `npm i -g`:
-
-```sh
-curl -fsSL https://open-code-review.ai/install.sh -o /tmp/ocr-install.sh   # фактически open-codereview.ai
-sh /tmp/ocr-install.sh          # → /usr/local/bin/ocr
-ocr version                     # open-code-review v1.14.4 (linux/amd64)
-```
-
-`git` в контейнере 2.39.5 (OCR в документации просит ≥ 2.41) — на v1.14.4 range-review
-отработал нормально, апгрейд git не потребовался.
-
-Бинарь ставится в `/usr/local/bin/ocr`; в юните `agent-fedor.service` PATH уже включает
-`/usr/local/bin`, но `OCR_BIN` всё равно задан абсолютным путём (pct exec даёт урезанный PATH).
-
-### Переменные окружения (`/etc/agent-fedor/env.conf`)
-
-```dotenv
-OCR_ENABLED=1
-OCR_BIN=/usr/local/bin/ocr
-OCR_LABEL=need_review_ocr
-OCR_LLM_URL=https://openrouter.ai/api/v1
-OCR_LLM_MODEL=anthropic/claude-sonnet-4.5
-OCR_LLM_TOKEN=<тот же ключ OpenRouter, что и у Pi>
-OCR_LLM_PROTOCOL=openai
-OCR_LLM_TIMEOUT=300
-OCR_HTTPS_PROXY=http://127.0.0.1:8888
-OCR_REVIEW_TIMEOUT=1200
-OCR_CONCURRENCY=8
-OCR_MAX_COMMENTS=40
-OCR_LOG_DIR=/var/log/agent-fedor
-```
-
-- `OCR_LLM_TOKEN` — значение `OPENROUTER_API_KEY` из того же `env.conf`; ключ не
-  копируется между машинами и не печатается в логах.
-- `OCR_HTTPS_PROXY` обязателен: офисный IP получает от OpenRouter `403`, прокси
-  `fedor-proxy.service` (`127.0.0.1:8888`) решает это (проверено: direct → 403, proxy → 200).
-  Код подставляет его в `HTTPS_PROXY`/`HTTP_PROXY` только процессу `ocr`.
-- Дешёвая альтернатива модели, если нужен минимальный расход:
-  `OCR_LLM_MODEL=google/gemini-2.5-flash` (модель обязана уметь tool calling).
-
-### Логи и разбор провалов
-
-- journald: `journalctl -u agent-fedor -f` — строки `ocr review finished in ...`,
-  `OCR report for ... status=... comments=...`, `OCR review posted ...`.
-- `OCR_LOG_DIR` (по умолчанию `/var/log/agent-fedor` при заданном значении):
-  на каждый прогон `<timestamp>-<sha12>.json` (сырой отчёт) и `.stderr.log`.
-
-### Отключение
-
-```sh
-# убрать/обнулить OCR_ENABLED в /etc/agent-fedor/env.conf
-systemctl restart agent-fedor
-```
-
-После `OCR_ENABLED=0` метка `need_review_ocr` игнорируется (в логах `Ignored PR #N:
-no review label`), Pi-путь не затронут.
-
-### Проверка на живом PR
-
-```sh
-# 1. поставить метку need_review_ocr на PR (Pi-метку не снимать)
-# 2. в журнале: "Handling label added ... via ocr" → "OCR review posted on ..."
-journalctl -u agent-fedor -n 50 --no-pager
-# 3. снять метку need_review_ocr, чтобы PR вернулся к Pi
-```
-
-Сравнение OCR и Pi на одном PR: `docs/OCR-VS-PI.md`.

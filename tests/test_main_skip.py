@@ -65,7 +65,7 @@ def _run(monkeypatch, pr: _PR, trigger: str) -> list[str]:
 
     monkeypatch.setattr(main, "clone_pr", _clone)
     monkeypatch.setattr(main, "run_agent", _agent)
-    asyncio.run(main._handle_pr("o/r", 7, trigger, "pi"))
+    asyncio.run(main._handle_pr("o/r", 7, trigger))
     return events
 
 

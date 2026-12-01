@@ -164,11 +164,11 @@ open('/tmp/pr712-dry-prompt.txt','w').write(build_prompt(
 cd /tmp
 pi -p "$(cat /tmp/pr712-dry-prompt.txt)" --mode text \
    --tools read,grep,find,ls,write,bash --no-session \
-   --model 'openrouter/~anthropic/claude-sonnet-latest' > /tmp/dry-run.log 2>&1
+   --model 'routerai/~deepseek/deepseek-v4-flash-latest' > /tmp/dry-run.log 2>&1
 ```
 
 Сухой прогон #712 (2026-11-27, `22043eba..887e8f7d`, sonnet): результат и сравнение
-с прежним прогоном — в `docs/OCR-VS-PI.md` и в отчёте задачи `030`.
+с прежним прогоном — в отчёте задачи `030`.
 
 Повторный сухой прогон после 031 (та же база и голова, sonnet): отчёт пришёл уже
 в новом формате — `## Verdict` / `## Blockers` (4) / `## Notes` (9) /

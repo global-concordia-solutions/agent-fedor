@@ -18,8 +18,8 @@ uv run uvicorn src.github.main:app --host 0.0.0.0 --port 8000
 # Run with auto-reload during development
 uv run uvicorn src.github.main:app --reload
 
-# Run the unit tests (no network: OCR mapping, parsing, text sanitizer, inline
-# validation, posting fallbacks, same-SHA skip, prompt)
+# Run the unit tests (no network: parsing, text sanitizer, inline validation,
+# posting fallbacks, same-SHA skip, label handling, prompt)
 uv run --group dev pytest -q
 ```
 
@@ -37,13 +37,11 @@ The app follows a simple webhook-to-review pipeline:
 
 5. **`src/github/text.py` / `inline.py` / `post.py`** — the posting pipeline shared by the CLI: `normalize_body()` turns literal `\n`/`\t` into real whitespace (and logs how many), `inline.py` validates every inline against the PR's changed files and hunk ranges (invalid ones are folded into the summary under `### Notes (file-level)` instead of failing the batch), and `post.py` posts review/approve/comment/reply with a one-by-one fallback plus the same-head-SHA skip (`REVIEW_SKIP_SAME_SHA=1`).
 
-6. **`src/github/reviewers/ocr.py`** — optional second backend: runs the `ocr` CLI (alibaba/open-code-review) on the same clone, parses its JSON report and posts one review with inline comments (never approves). Selected by the `need_review_ocr` label when `OCR_ENABLED=1`; `need_review` still goes to Pi. See `docs/DEPLOY.md` → «OCR-режим».
+6. **`src/github/failure.py`** — failure signal for a review that never finished (task 032): adds `review_failed` and one fixed-text comment (no exception text, no extra LLM call), deduplicates by hidden marker, and clears the label on the next successful review. Each GitHub call is guarded separately.
 
-7. **`src/github/failure.py`** — failure signal for a review that never finished (task 032): adds `review_failed` and one fixed-text comment (no exception text, no extra LLM call), deduplicates by hidden marker, and clears the label on the next successful review. Each GitHub call is guarded separately.
+7. **`src/github/config.py`** — Dataclass-based settings loaded from environment variables. Singleton `settings` instance used throughout.
 
-8. **`src/github/config.py`** — Dataclass-based settings loaded from environment variables. Singleton `settings` instance used throughout.
-
-**Flow:** GitHub webhook → signature check → background task → get installation token → clone PR → run Pi **or** OCR (by PR label) → post review/comment on PR.
+**Flow:** GitHub webhook → signature check → background task → get installation token → clone PR → run Pi → post review/comment on PR.
 
 ## Configuration
 
@@ -60,4 +58,4 @@ Environment variables (see `.env.example`):
 - `REVIEW_REMOVE_LABEL` — on by default: the trigger label (`need_review`) is taken off the PR after a posted review, so it means "waiting for review". Consequence: a later push does not re-review until the label is added again
 - `REVIEW_FAILED_LABEL` — defaults to `review_failed`: put on a PR whose review crashed. Paired with one secret-free comment (marker-deduplicated); it never triggers a review itself
 - `BOT_LOGIN` — the bot account whose reviews count as our own, defaults to `gcs-fedor[bot]`
-- OCR backend (off unless `OCR_ENABLED=1`): `OCR_BIN`, `OCR_LABEL` (default `need_review_ocr`), `OCR_LLM_URL`, `OCR_LLM_MODEL`, `OCR_LLM_TOKEN`, `OCR_LLM_PROTOCOL`, `OCR_LLM_TIMEOUT`, `OCR_HTTPS_PROXY`, `OCR_REVIEW_TIMEOUT`, `OCR_CONCURRENCY`, `OCR_MAX_COMMENTS`, `OCR_LOG_DIR` — see `docs/DEPLOY.md`
+- `ROUTERAI_API_TOKEN` — provider key for Pi (RouterAI); read from the environment by `models.json` (`"apiKey": "$ROUTERAI_API_TOKEN"`), never written to a config file
