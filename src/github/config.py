@@ -24,12 +24,13 @@ class Settings:
     agent_timeout: int = field(
         default_factory=lambda: int(os.environ.get("AGENT_TIMEOUT", "600"))
     )
-    # Pi thinking level for the review agent. "low" keeps reasoning tokens from
-    # dominating the run: at the default "medium" a scoped review spent 91% of its
-    # output on reasoning and averaged ~8s per turn, hitting the agent timeout.
-    # The wrapper ``pi-review`` reads AGENT_THINKING; this field documents the knob.
+    # Pi thinking level for the review agent. Measured on a real PR: "medium" spent
+    # 91% of its output on reasoning at ~8s per turn, and even "off" still sent the
+    # provider's default effort (89% reasoning). The provider is told to stop
+    # reasoning inside models.json (``reasoning_effort: none``); this level only
+    # decides what Pi asks for. See docs/PROMPT.md → «Скорость ревью».
     agent_thinking: str = field(
-        default_factory=lambda: os.environ.get("AGENT_THINKING", "low")
+        default_factory=lambda: os.environ.get("AGENT_THINKING", "off")
     )
     clone_dir: Path = field(
         default_factory=lambda: Path(
